@@ -311,8 +311,8 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
             SceneManager.LoadScene(sceneToLoad);
         }
 
-        if (MultiplayerLobbyUi.IsOpenInGame || MultiplayerHud.IsTyping || Controls.IsTextInputSelected || (multiplayerHud != null && multiplayerHud.ChatOpen)) return;
-        if (Input.GetKeyDown(Controls.keys[Controls.PAIN_SOUND]) && !ArsenalMenu.ConsumesWhineKey(Controls.keys[Controls.PAIN_SOUND]))
+        if (PaperNoteMenu.BlocksInput || MultiplayerLobbyUi.IsOpenInGame || MultiplayerHud.IsTyping || Controls.IsTextInputSelected || (multiplayerHud != null && multiplayerHud.ChatOpen)) return;
+        if (Input.GetKeyDown(Controls.keys[Controls.PAIN_SOUND]) && !ArsenalMenu.ConsumesWhineKey(Controls.keys[Controls.PAIN_SOUND]) && (Controls.keys[Controls.PAIN_SOUND] != KeyCode.B || !PaperNoteRuntime.CanOpen))
         {
             var body = PlayerScript.player?.bodyScript;
             if (body != null)

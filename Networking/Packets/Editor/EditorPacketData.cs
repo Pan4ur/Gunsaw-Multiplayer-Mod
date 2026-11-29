@@ -79,7 +79,7 @@ internal static class EditorPacketData
                     force = new Vector2(ReadFinite(ref reader), ReadFinite(ref reader))
                 };
                 
-                if (string.IsNullOrEmpty(part.path) || part.path.Length > 512 || part.team.Length > 1024 * 1024)
+                if (string.IsNullOrEmpty(part.path) || part.path.Length > 512 || (part.path != PaperNoteData.Path && part.team.Length > 1024 * 1024))
                     throw new InvalidDataException("Invalid editor object data.");
                 scale = new Vector3(ReadFinite(ref reader), ReadFinite(ref reader), ReadFinite(ref reader));
             }

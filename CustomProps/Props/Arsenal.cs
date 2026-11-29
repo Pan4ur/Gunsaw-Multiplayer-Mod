@@ -91,7 +91,7 @@ internal sealed class ArsenalRuntime : MonoBehaviour
         if (nearby)
             ArsenalMenu.NotifyNearby(this);
             
-        var canOpen = nearby && !MultiplayerHud.IsTyping && !ArsenalMenu.IsOpen;
+        var canOpen = nearby && !MultiplayerHud.IsTyping && !ArsenalMenu.IsOpen && !PaperNoteMenu.BlocksInput && !PaperNoteRuntime.CanOpen;
         if (canOpen && Input.GetKeyDown(KeyCode.B)) 
             ArsenalMenu.Open(this);
         

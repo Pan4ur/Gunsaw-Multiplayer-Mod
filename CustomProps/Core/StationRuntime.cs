@@ -45,7 +45,7 @@ internal abstract class StationRuntime : MonoBehaviour
         var player = PlayerScript.player;
         var body = player == null ? null : player.bodyScript;
         if (body == null || !body.isAlive || !body.IsConsc() || Time.timeScale == 0f || (GameManager.main != null && GameManager.main.paused) || MultiplayerHud.IsTyping ||
-            Controls.IsTextInputSelected || ArsenalMenu.IsOpen)
+            Controls.IsTextInputSelected || ArsenalMenu.IsOpen || PaperNoteMenu.BlocksInput)
             return null;
 
         StationRuntime? nearest = null;

@@ -129,7 +129,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
             sceneHandle = scene.handle;
             plugin.visible = false;
         }
-        if (inGame && Input.GetKeyDown(KeyCode.RightShift) && (plugin.visible || (!MultiplayerHud.IsTyping && !Controls.IsTextInputSelected && !ArsenalMenu.IsOpen)))
+        if (inGame && Input.GetKeyDown(KeyCode.RightShift) && (plugin.visible || (!MultiplayerHud.IsTyping && !Controls.IsTextInputSelected && !ArsenalMenu.IsOpen && !PaperNoteMenu.BlocksInput)))
             plugin.visible = !plugin.visible;
         IsOpenInGame = inGame && plugin.visible && panel != null;
         if (scene.name != "LevelSelect" && !inGame)

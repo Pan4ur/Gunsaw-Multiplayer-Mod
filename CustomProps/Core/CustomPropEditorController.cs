@@ -28,6 +28,8 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     private readonly List<NativeLabelState> nativeLabels = [];
     private LevelPartGame editingLamp;
     private LevelPartGame editingLampAngle;
+    private LevelPartGame? editingNote;
+    private string? noteValue;
 
     internal static CustomPropEditorController Ensure(LevelEditor value)
     {
@@ -348,6 +350,11 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
     internal void RefreshReplicatedInspector(LevelPartGame component)
     {
+        if (component.part.path == PaperNoteData.Path)
+        {
+            if (editingNote != component || noteValue != component.part.team) ShowNoteFields(component);
+            return;
+        }
         var marker = component.GetComponent<CustomPropMarker>();
         if (marker != null)
         {
@@ -530,6 +537,8 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             editor.idField.onEndEdit.AddListener(value => CommitColoredLampId(editingLamp, value));
         }
         if (editor.tarIdField != null) editor.tarIdField.onEndEdit.AddListener(value => CommitField(editor.tarIdField));
+        editor.idField?.onValueChanged.AddListener(value => CommitNote(value, false));
+        editor.tarIdField?.onValueChanged.AddListener(value => CommitNote(value, true));
         if (editor.teamField != null)
         {
             editor.teamField.onEndEdit.AddListener(value => CommitField(editor.teamField));
@@ -729,6 +738,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
     internal void RestoreNativeInspector()
     {
+        editingNote = null;
         if (!nativeInspectorCaptured) CaptureNativeInspector();
         foreach (var state in nativeInputs)
         {
@@ -738,6 +748,9 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             state.Input.readOnly = state.ReadOnly;
             state.Input.contentType = state.ContentType;
             state.Input.inputType = state.InputType;
+            state.Input.lineType = state.LineType;
+            state.Input.characterLimit = state.CharacterLimit;
+            state.Input.richText = state.RichText;
             SetPlaceholder(state.Input, state.Placeholder);
         }
         foreach (var state in nativeLabels)
@@ -753,6 +766,14 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     {
         if (editor == null || selectedField == null) return;
         var selected = selectedField.GetValue(editor) as GameObject;
+        var note = selected == null ? null : selected.GetComponent<LevelPartGame>();
+        if (note != null && note.part?.path == PaperNoteData.Path)
+        {
+            RefreshReplicatedInspector(note);
+            editor.idField.interactable = editor.tarIdField.interactable = LevelEditorReplication.CanEdit;
+            return;
+        }
+        if (!ReferenceEquals(editingNote, null)) RestoreNativeInspector();
         var marker = selected == null ? null : selected.GetComponent<CustomPropMarker>();
 
         if (marker == null || marker.Definition == null)
@@ -782,6 +803,9 @@ internal sealed class CustomPropEditorController : MonoBehaviour
                 ReadOnly = input.readOnly,
                 ContentType = input.contentType,
                 InputType = input.inputType,
+                LineType = input.lineType,
+                CharacterLimit = input.characterLimit,
+                RichText = input.richText,
                 Placeholder = PlaceholderText(input)
             });
         }
@@ -796,6 +820,46 @@ internal sealed class CustomPropEditorController : MonoBehaviour
                 Text = label.text
             });
         }
+    }
+
+    private void ShowNoteFields(LevelPartGame note)
+    {
+        editingNote = note;
+        noteValue = note.part.team;
+        var data = PaperNoteData.Read(noteValue);
+        var inputs = GetInputs();
+        var labels = GetLabels();
+        for (var i = 0; i < inputs.Length; i++)
+        {
+            var li = i;
+            inputs[i].Let(it => it.gameObject.SetActive(li < 2));
+            labels[i].Let(it => it.gameObject.SetActive(li < 2));
+        }
+
+        editor.idName.text = "Text";
+        editor.tarIdName.text = "Thumbnail";
+        SetEditable(editor.idField);
+        SetEditable(editor.tarIdField);
+        editor.idField.interactable = editor.tarIdField.interactable = LevelEditorReplication.CanEdit;
+        editor.idField.lineType = TMP_InputField.LineType.MultiLineNewline;
+        editor.tarIdField.lineType = TMP_InputField.LineType.SingleLine;
+        editor.idField.characterLimit = editor.tarIdField.characterLimit = 0;
+        editor.idField.richText = editor.tarIdField.richText = false;
+        SetPlaceholder(editor.idField, @"Text, \n, [stop], TMP tags");
+        SetPlaceholder(editor.tarIdField, "54 x 114, grayscale, zlib + Base64");
+        editor.idField.SetTextWithoutNotify(data.text);
+        editor.tarIdField.SetTextWithoutNotify(data.thumbnail);
+    }
+
+    private void CommitNote(string value, bool thumbnail)
+    {
+        if (editingNote == null || !LevelEditorReplication.CanEdit || selectedField.GetValue(editor) as GameObject != editingNote.gameObject)
+            return;
+        var data = PaperNoteData.Read(editingNote.part.team);
+        if (thumbnail)
+            data.thumbnail = value;
+        else data.text = value;
+        editingNote.part.team = noteValue = data.Write();
     }
 
     private bool HasGenericInspectorLayout(CustomPropMarker marker)
@@ -1009,6 +1073,9 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         internal bool ReadOnly;
         internal TMP_InputField.ContentType ContentType;
         internal TMP_InputField.InputType InputType;
+        internal TMP_InputField.LineType LineType;
+        internal int CharacterLimit;
+        internal bool RichText;
         internal string Placeholder;
     }
 

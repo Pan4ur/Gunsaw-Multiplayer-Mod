@@ -123,8 +123,9 @@ internal static class CustomPropRuntimeLoadPatch
         CustomPropEditorController.PrepareRuntime(__instance);
     }
 
-    private static void Postfix()
+    private static void Postfix(LevelLoader __instance)
     {
+        PaperNoteRuntime.Attach(__instance);
         WeaponPropRespawnSystem.AttachRuntime();
         ToggleableLampSystem.AttachRuntime();
         
@@ -152,5 +153,15 @@ internal static class CustomPropEditorSelectPartPatch
             controller.EnableSizeFieldForLampAngle();
             controller.EnableRespawnTimeForWeapon();
         }
+    }
+}
+
+[HarmonyPatch(typeof(LevelEditor), nameof(LevelEditor.UpdatePart))]
+internal static class PaperNoteNativeFieldsPatch
+{
+    private static bool Prefix(LevelEditor __instance, int __0)
+    {
+        if (__0 is not (7 or 8 or 9) || __instance.currentlySelected == null) return true;
+        return __instance.currentlySelected.GetComponent<LevelPartGame>()?.part?.path != PaperNoteData.Path;
     }
 }

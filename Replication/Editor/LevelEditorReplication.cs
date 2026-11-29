@@ -773,7 +773,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         RefreshField(editor.posYField, component.transform.position.y.ToString());
         RefreshField(editor.rotField, component.transform.eulerAngles.z.ToString());
        
-        if (component.GetComponent<CustomPropMarker>() != null)
+        if (component.part.path == PaperNoteData.Path || component.GetComponent<CustomPropMarker>() != null)
         {
             CustomPropEditorController.Ensure(editor).RefreshReplicatedInspector(component);
             return;

@@ -212,7 +212,7 @@ internal static class MultiplayerPlayerSlowmoPatch
 
             return false;
         }
-        return !MultiplayerHud.IsTyping && !MultiplayerLobbyUi.IsOpenInGame && !ArsenalMenu.IsOpen && !TeamSystem.BlocksPlayerInput && !PropHuntSystem.BlocksInput;
+        return !MultiplayerHud.IsTyping && !MultiplayerLobbyUi.IsOpenInGame && !ArsenalMenu.IsOpen && !PaperNoteMenu.BlocksInput && !TeamSystem.BlocksPlayerInput && !PropHuntSystem.BlocksInput;
     }
 
     private static Exception Finalizer(PlayerScript __instance, Exception __exception, MultiplayerTimeControl.SlowmoKeyState __state)

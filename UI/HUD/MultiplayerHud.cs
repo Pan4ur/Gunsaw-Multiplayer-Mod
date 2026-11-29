@@ -181,7 +181,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         }
         if (networkStatsVisible && MultiplayerSession.IsInLobby) UpdateNetworkStatsWidget();
         else if (networkStatsObject != null) DestroyNetworkStatsWidget();
-        if (ArsenalMenu.IsOpen || MultiplayerLobbyUi.IsOpenInGame) return;
+        if (ArsenalMenu.IsOpen || PaperNoteMenu.BlocksInput || MultiplayerLobbyUi.IsOpenInGame) return;
         bool chatOpenKeyDown = Input.GetKeyDown(Controls.keys[Controls.OPEN_CHAT]);
         if (!chatOpen && chatOpenKeyDown && CanOpenChat(Controls.keys[Controls.OPEN_CHAT]))
         {
