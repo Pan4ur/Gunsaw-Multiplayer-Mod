@@ -10,7 +10,7 @@ internal sealed class PlayerDetectorData
     public int targets;
 }
 
-internal sealed class PlayerDetectorDefinition : CustomPropDefinition<PlayerDetectorData>
+internal sealed class PlayerDetectorDefinition : CustomPropAreaDefinition<PlayerDetectorData>
 {
     private CustomPropField[] fields;
     public override string TypeId => "MP/PlayerDetector";
@@ -38,8 +38,15 @@ internal sealed class PlayerDetectorDefinition : CustomPropDefinition<PlayerDete
             })
     };
 
-    public override void CreateRuntime(GameObject gameObject, PlayerDetectorData data) =>
-        gameObject.AddComponent<PlayerDetectorRuntime>().Configure(data, gameObject.GetComponent<CustomPropMarker>().Instance.Size);
+    public override void ConfigureEditorRenderer(SpriteRenderer renderer)
+    {
+        var template = NoPvpZoneDefinition.Template;
+        renderer.sharedMaterial = template.sharedMaterial;
+        renderer.color = new Color(1f, 0.55f, 0.15f, template.color.a);
+    }
+
+    public override void CreateRuntime(GameObject gameObject, PlayerDetectorData data, Vector2 size) =>
+        gameObject.AddComponent<PlayerDetectorRuntime>().Configure(data, size);
 }
 
 internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
@@ -52,7 +59,7 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
     internal void Configure(PlayerDetectorData value, Vector2 dimensions)
     {
         data = value;
-        size = NoPvpZoneDefinition.Size(dimensions);
+        size = CustomPropInstance.NormalizeSize(dimensions);
     }
 
     public override void LogicEvaluate()

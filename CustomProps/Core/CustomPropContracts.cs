@@ -76,6 +76,13 @@ public interface ICustomPropDefinition
     void CreateRuntime(GameObject gameObject, object data);
 }
 
+public interface ICustomPropAreaDefinition : ICustomPropDefinition
+{
+    void ConfigureEditorRenderer(SpriteRenderer renderer);
+    
+    void CreateRuntime(GameObject gameObject, object data, Vector2 size);
+}
+
 public abstract class CustomPropDefinition<TData> : ICustomPropDefinition
     where TData : new()
 {
@@ -204,4 +211,17 @@ public abstract class CustomPropDefinition<TData> : ICustomPropDefinition
                 if (int.TryParse(text, out parsed)) integerSetter((TData)value, Mathf.Max(integerMinimum, parsed));
             });
     }
+}
+
+public abstract class CustomPropAreaDefinition<TData> : CustomPropDefinition<TData>, ICustomPropAreaDefinition where TData : new()
+{
+    public virtual void ConfigureEditorRenderer(SpriteRenderer renderer) { }
+
+    public sealed override void CreateRuntime(GameObject gameObject, TData data) =>
+        CreateRuntime(gameObject, data, CustomPropInstance.DefaultSize);
+
+    public abstract void CreateRuntime(GameObject gameObject, TData data, Vector2 size);
+
+    void ICustomPropAreaDefinition.CreateRuntime(GameObject gameObject, object data, Vector2 size) =>
+        CreateRuntime(gameObject, (TData)data, size);
 }

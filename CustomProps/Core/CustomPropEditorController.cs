@@ -95,12 +95,10 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             gameObject.tag = "Activateable";
             gameObject.transform.position = instance.Position;
             gameObject.transform.rotation = Quaternion.Euler(0f, 0f, instance.Rotation);
-            if (instance.Data is NoPvpZoneData || instance.Data is PlayerDetectorData)
-            {
-                var marker = gameObject.AddComponent<CustomPropMarker>();
-                marker.Instance = instance;
-            }
-            definition.CreateRuntime(gameObject, instance.Data);
+            if (definition is ICustomPropAreaDefinition area)
+                area.CreateRuntime(gameObject, instance.Data, instance.Size);
+            else
+                definition.CreateRuntime(gameObject, instance.Data);
         }
 
         if (SceneLoader.main != null && !string.IsNullOrEmpty(runtimeSourceJson))
@@ -179,7 +177,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             Data = data,
             Position = part.pos,
             Rotation = part.rot,
-            Size = NoPvpZoneDefinition.Size(part.size)
+            Size = CustomPropInstance.NormalizeSize(part.size)
         };
     }
 
@@ -248,8 +246,19 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         renderer.sortingLayerName = "Foreground";
         renderer.sortingOrder = 250;
 
-        var collider = go.AddComponent<CircleCollider2D>();
-        collider.radius = 0.7f;
+        if (definition is ICustomPropAreaDefinition area)
+        {
+            area.ConfigureEditorRenderer(renderer);
+            renderer.drawMode = SpriteDrawMode.Tiled;
+            renderer.size = instance.Size;
+            var collider = go.AddComponent<BoxCollider2D>();
+            collider.size = renderer.sprite != null ? (Vector2)renderer.sprite.bounds.size : instance.Size;
+            collider.autoTiling = true;
+        }
+        else
+        {
+            go.AddComponent<CircleCollider2D>().radius = 0.7f;
+        }
 
         var levelPart = go.AddComponent<LevelPartGame>();
         levelPart.part = ToPart(instance);
@@ -266,7 +275,6 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         var marker = go.AddComponent<CustomPropMarker>();
         marker.Instance = instance;
         marker.Definition = definition;
-        NoPvpZoneDefinition.UpdateMarker(marker);
         markers.Add(marker);
         return marker;
     }
@@ -296,8 +304,8 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
             marker.Instance.Position = marker.transform.position;
             marker.Instance.Rotation = marker.transform.eulerAngles.z;
-            if (marker.Instance.Data is NoPvpZoneData || marker.Instance.Data is PlayerDetectorData)
-                marker.Instance.Size = NoPvpZoneDefinition.Size(marker.GetComponent<SpriteRenderer>().size);
+            if (marker.Definition is ICustomPropAreaDefinition)
+                marker.Instance.Size = CustomPropInstance.NormalizeSize(marker.GetComponent<SpriteRenderer>().size);
             marker.GetComponent<LevelPartGame>().part = ToPart(marker.Instance);
             instances.Add(marker.Instance);
         }
@@ -331,20 +339,35 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             throw new InvalidOperationException("Invalid custom prop payload.");
             
         var marker = existing == null ? null : existing.GetComponent<CustomPropMarker>();
+        if (marker != null)
+        {
+            CustomPropRegistry.TryGet(instance.TypeId, out var definition);
+            if (marker.Definition != definition ||
+                !string.Equals(marker.Instance.TypeId, instance.TypeId, StringComparison.OrdinalIgnoreCase))
+            {
+                var replacement = CreateMarker(instance);
+                ForgetReplicatedPart(existing!);
+                LevelEditorPlusCompatibility.ForgetSelection(editor, marker.gameObject);
+                marker.gameObject.SetActive(false);
+                marker.transform.SetParent(null);
+                Destroy(marker.gameObject);
+                marker = replacement;
+            }
+        }
      
         if (marker == null)
             marker = CreateMarker(instance);
         else
         {
             marker.Instance = instance;
-            CustomPropRegistry.TryGet(instance.TypeId, out marker.Definition);
+            if (marker.Definition is ICustomPropAreaDefinition)
+                marker.GetComponent<SpriteRenderer>().size = instance.Size;
         }
        
         marker.transform.position = instance.Position;
         marker.transform.rotation = Quaternion.Euler(0f, 0f, instance.Rotation);
         var component = marker.GetComponent<LevelPartGame>();
         component.part = part;
-        NoPvpZoneDefinition.UpdateMarker(marker);
         return component;
     }
 
@@ -423,8 +446,8 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         var marker = selected == null ? null : selected.GetComponent<CustomPropMarker>();
         if (marker == null || marker.Instance == null) return;
 
-        if (marker.Instance.Data is NoPvpZoneData || marker.Instance.Data is PlayerDetectorData)
-            marker.Instance.Size = NoPvpZoneDefinition.Size(marker.GetComponent<SpriteRenderer>().size);
+        if (marker.Definition is ICustomPropAreaDefinition)
+            marker.Instance.Size = CustomPropInstance.NormalizeSize(marker.GetComponent<SpriteRenderer>().size);
         if (shownMarker == marker)
             foreach (var input in GetInputs())
                 if (input != null && input.isFocused) CommitField(input);
@@ -870,15 +893,17 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         var fields = marker.Definition.Fields ?? new CustomPropField[0];
         var fieldIndex = 0;
         var secondary = false;
+        var hasSize = marker.Definition is ICustomPropAreaDefinition;
+        var fieldSlots = hasSize ? inputs.Length - 2 : inputs.Length;
 
-        for (var index = 0; index < inputs.Length; index++)
+        for (var index = 0; index < fieldSlots; index++)
         {
             var shouldBeVisible = fieldIndex < fields.Length;
             if (inputs[index] != null && inputs[index].gameObject.activeSelf != shouldBeVisible) return false;
             if (shouldBeVisible && !secondary && labels[index] != null && labels[index].text != fields[fieldIndex].Label) return false;
             AdvanceField(fields, ref fieldIndex, ref secondary);
         }
-        return true;
+        return !hasSize || (editor.sizeXField.gameObject.activeSelf && editor.sizeYField.gameObject.activeSelf);
     }
 
     private void ShowGenericFields(CustomPropMarker marker, bool selectionChanged)
@@ -895,12 +920,8 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             if (idLabel != null) idLabel.text = "Activation ID";
             if (!editor.idField.isFocused) editor.idField.SetTextWithoutNotify(zone.activationId.ToString());
             SetPlaceholder(editor.idField, "0 = no activation");
-            SetEditable(editor.sizeXField);
-            SetEditable(editor.sizeYField);
             if (!editor.teamField.isFocused) editor.teamField.SetTextWithoutNotify(zone.team);
-            var size = marker.GetComponent<SpriteRenderer>().size;
-            if (!editor.sizeXField.isFocused) editor.sizeXField.SetTextWithoutNotify(size.x.ToString());
-            if (!editor.sizeYField.isFocused) editor.sizeYField.SetTextWithoutNotify(size.y.ToString());
+            ShowAreaSize(marker);
             SetPlaceholder(editor.teamField, "ID, name or color (empty = everyone)");
             return;
         }
@@ -915,8 +936,10 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         var fields = marker.Definition.Fields ?? [];
         var fieldIndex = 0;
         var secondary = false;
+        var hasSize = marker.Definition is ICustomPropAreaDefinition;
+        var fieldSlots = hasSize ? inputs.Length - 2 : inputs.Length;
 
-        for (var index = 0; index < inputs.Length; index++)
+        for (var index = 0; index < fieldSlots; index++)
         {
             var visible = fieldIndex < fields.Length;
             if (detector && !visible) break;
@@ -940,12 +963,21 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
         if (detector)
         {
-            SetEditable(editor.sizeXField);
-            SetEditable(editor.sizeYField);
-            var dimensions = marker.GetComponent<SpriteRenderer>().size;
-            if (!editor.sizeXField.isFocused) editor.sizeXField.SetTextWithoutNotify(dimensions.x.ToString());
-            if (!editor.sizeYField.isFocused) editor.sizeYField.SetTextWithoutNotify(dimensions.y.ToString());
+            ShowAreaSize(marker);
         }
+        if (hasSize)
+            ShowAreaSize(marker);
+    }
+
+    private void ShowAreaSize(CustomPropMarker marker)
+    {
+        var size = marker.GetComponent<SpriteRenderer>().size;
+        editor.sizeXField.gameObject.SetActive(true);
+        editor.sizeYField.gameObject.SetActive(true);
+        SetEditable(editor.sizeXField);
+        SetEditable(editor.sizeYField);
+        if (!editor.sizeXField.isFocused) editor.sizeXField.SetTextWithoutNotify(size.x.ToString());
+        if (!editor.sizeYField.isFocused) editor.sizeYField.SetTextWithoutNotify(size.y.ToString());
     }
 
     private void CommitField(TMP_InputField input)
@@ -964,7 +996,8 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         var inputs = GetInputs();
         var fieldIndex = 0;
         var secondary = false;
-        for (var index = 0; index < inputs.Length && fieldIndex < fields.Length; index++)
+        var fieldSlots = shownMarker.Definition is ICustomPropAreaDefinition ? inputs.Length - 2 : inputs.Length;
+        for (var index = 0; index < fieldSlots && fieldIndex < fields.Length; index++)
         {
             if (inputs[index] == input)
             {

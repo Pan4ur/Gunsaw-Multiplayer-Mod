@@ -7,7 +7,7 @@ internal sealed class NoPvpZoneData
     public int activationId;
 }
 
-internal sealed class NoPvpZoneDefinition : CustomPropDefinition<NoPvpZoneData>
+internal sealed class NoPvpZoneDefinition : CustomPropAreaDefinition<NoPvpZoneData>
 {
     private static SpriteRenderer template;
     internal static SpriteRenderer Template => template != null ? template :
@@ -24,29 +24,14 @@ internal sealed class NoPvpZoneDefinition : CustomPropDefinition<NoPvpZoneData>
         Integer("Activation ID", "0 = no activation", value => value.activationId, (value, number) => value.activationId = number, 0)
     };
 
-    public override void CreateRuntime(GameObject gameObject, NoPvpZoneData data) =>
-        gameObject.AddComponent<NoPvpZoneRuntime>().Configure(data, gameObject.GetComponent<CustomPropMarker>().Instance.Size);
-
-    internal static void UpdateMarker(CustomPropMarker marker)
+    public override void ConfigureEditorRenderer(SpriteRenderer renderer)
     {
-        if (!(marker.Instance.Data is NoPvpZoneData) && !(marker.Instance.Data is PlayerDetectorData))
-            return;
-            
-        var renderer = marker.GetComponent<SpriteRenderer>();
-        renderer.sprite = Template.sprite;
         renderer.sharedMaterial = Template.sharedMaterial;
-        renderer.drawMode = Template.drawMode;
-        renderer.size = marker.Instance.Size;
-        renderer.color = marker.Instance.Data is PlayerDetectorData ? new Color(1f, 0.55f, 0.15f, Template.color.a) : new Color(0.2f, 0.8f, 1f, Template.color.a);
-        var circle = marker.GetComponent<CircleCollider2D>();
-        if (circle != null) circle.enabled = false;
-        var box = marker.GetComponent<BoxCollider2D>() ?? marker.gameObject.AddComponent<BoxCollider2D>();
-        box.size = renderer.sprite.bounds.size;
-        box.autoTiling = true;
+        renderer.color = new Color(0.2f, 0.8f, 1f, Template.color.a);
     }
 
-    internal static Vector2 Size(Vector2 value) => new Vector2(Extent(value.x), Extent(value.y));
-    private static float Extent(float value) => float.IsNaN(value) || float.IsInfinity(value) || value <= 0f ? 2f : value;
+    public override void CreateRuntime(GameObject gameObject, NoPvpZoneData data, Vector2 size) =>
+        gameObject.AddComponent<NoPvpZoneRuntime>().Configure(data, size);
 }
 
 internal sealed class NoPvpZoneRuntime : MonoBehaviour, IActivationIdReceiver
@@ -80,7 +65,7 @@ internal sealed class NoPvpZoneRuntime : MonoBehaviour, IActivationIdReceiver
         data = value;
         id = NetworkWireId.FromString(gameObject.name);
         powered = true;
-        size = NoPvpZoneDefinition.Size(dimensions);
+        size = CustomPropInstance.NormalizeSize(dimensions);
     }
     private void OnEnable() => zones.Add(this);
     private void OnDisable() => zones.Remove(this);
