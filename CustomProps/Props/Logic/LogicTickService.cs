@@ -21,6 +21,7 @@ internal sealed class LogicTickService : MonoBehaviour
     private readonly List<Component> components = new List<Component>();
     private readonly List<int> fallbackTargets = new List<int>();
     private bool routeAsMessage;
+    private BodyScript[]? sceneBodies;
 
     private readonly struct ActivationReceiver
     {
@@ -35,6 +36,7 @@ internal sealed class LogicTickService : MonoBehaviour
     }
 
     internal static bool CanSimulate => !MultiplayerSession.IsActive || MultiplayerSession.IsHost;
+    internal static BodyScript[] SceneBodies => Ensure().sceneBodies ??= FindObjectsOfType<BodyScript>();
 
     internal static void ResetRuntime()
     {
@@ -83,6 +85,7 @@ internal sealed class LogicTickService : MonoBehaviour
 
     private void FixedUpdate()
     {
+        sceneBodies = null;
         if (!CanSimulate)
         {
             outputs.Clear();

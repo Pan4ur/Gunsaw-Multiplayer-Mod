@@ -7,14 +7,15 @@ internal sealed class PlayerDetectorData
     public int outRemove = -1;
     public string team = "";
     public int mode;
+    public int targets;
 }
 
 internal sealed class PlayerDetectorDefinition : CustomPropDefinition<PlayerDetectorData>
 {
     private CustomPropField[] fields;
     public override string TypeId => "MP/PlayerDetector";
-    public override string DisplayName => "Player Detector";
-    public override string Description => "Mode 0: pulse for each player entering/leaving. Mode 1: pulse for first entry / last exit. Mode 2: Out Enter HIGH while occupied, Out Leave HIGH while empty. Empty team = everyone; otherwise team ID, color or name.";
+    public override string DisplayName => "Detector";
+    public override string Description => "Mode X: 0 = pulse for each entry/exit; 1 = first entry/last exit; 2 = Out Enter HIGH while occupied, Out Leave HIGH while empty. Mode Y: 0 = players, 1 = NPCs, 2 = both. Empty team = everyone. Player teams match by ID, color or name.";
     public override CustomPropCategory EditorCategory => CustomPropCategory.Trigger;
     public override Sprite Icon => NoPvpZoneDefinition.Template.sprite;
     public override CustomPropField[] Fields => fields ??= new[]
@@ -22,7 +23,19 @@ internal sealed class PlayerDetectorDefinition : CustomPropDefinition<PlayerDete
         Integer("Out Enter", "Activation ID; -1 = disabled", value => value.outAdd, (value, number) => value.outAdd = number, -1),
         Integer("Out Leave", "Activation ID; -1 = disabled", value => value.outRemove, (value, number) => value.outRemove = number, -1),
         Text("Team", "Empty = everyone; ID, color or name", value => value.team, (value, text) => value.team = text.Trim()),
-        Integer("Mode", "0 = each; 1 = first/last; 2 = HIGH", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 2), 0)
+        new CustomPropField(
+            "Mode", "0 = each; 1 = first/last; 2 = HIGH", CustomPropFieldType.Integer,
+            value => ((PlayerDetectorData)value).mode.ToString(),
+            (value, text) =>
+            {
+                if (int.TryParse(text, out var number)) ((PlayerDetectorData)value).mode = Mathf.Clamp(number, 0, 2);
+            },
+            "0 = players; 1 = NPCs; 2 = both", CustomPropFieldType.Integer,
+            value => ((PlayerDetectorData)value).targets.ToString(),
+            (value, text) =>
+            {
+                if (int.TryParse(text, out var number)) ((PlayerDetectorData)value).targets = Mathf.Clamp(number, 0, 2);
+            })
     };
 
     public override void CreateRuntime(GameObject gameObject, PlayerDetectorData data) =>
@@ -33,8 +46,8 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
 {
     private PlayerDetectorData data;
     private Vector2 size;
-    private HashSet<ushort> inside = new();
-    private HashSet<ushort> current = new();
+    private HashSet<(ushort Peer, BodyScript? Npc)> inside = new();
+    private HashSet<(ushort Peer, BodyScript? Npc)> current = new();
 
     internal void Configure(PlayerDetectorData value, Vector2 dimensions)
     {
@@ -48,11 +61,18 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
             return;
         
         current.Clear();
-        CheckPlayer(MultiplayerSession.LocalPeerId, PlayerScript.player == null ? null : PlayerScript.player.bodyScript);
-        if (MultiplayerSession.IsActive)
-            foreach (var pair in NetworkAvatarManager.replicas)
-                if (pair.Value != null && MultiplayerSession.HasPeer(pair.Key))
-                    CheckPlayer(pair.Key, pair.Value.remoteBody);
+        var localBody = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
+        if (data.targets != 1)
+        {
+            CheckBody(localBody, MultiplayerSession.LocalPeerId);
+            if (MultiplayerSession.IsActive)
+                foreach (var pair in NetworkAvatarManager.replicas)
+                    if (pair.Value != null && MultiplayerSession.HasPeer(pair.Key))
+                        CheckBody(pair.Value.remoteBody, pair.Key);
+        }
+        if (data.targets is 1 or 2)
+            foreach (var body in LogicTickService.SceneBodies)
+                CheckBody(body, null, localBody);
 
         switch (data.mode)
         {
@@ -61,8 +81,8 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
                 break;
             case 0:
             {
-                foreach (var unused in inside.Where(peer => !current.Contains(peer))) Emit(false);
-                foreach (var unused in current.Where(peer => !inside.Contains(peer))) Emit(true);
+                foreach (var unused in inside.Where(occupant => !current.Contains(occupant))) Emit(false);
+                foreach (var unused in current.Where(occupant => !inside.Contains(occupant))) Emit(true);
                 break;
             }
             default:
@@ -76,17 +96,24 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
         (inside, current) = (current, inside);
     }
 
-    private void CheckPlayer(ushort peer, BodyScript body)
+    private void CheckBody(BodyScript? body, ushort? peer, BodyScript? localBody = null)
     {
         if (body == null || !body.isAlive || !body.gameObject.activeInHierarchy)
             return;
-        
-        if (!string.IsNullOrWhiteSpace(data.team) && !(TeamSystem.Enabled ? TeamSystem.MatchesSpawnTeam(peer, data.team) : string.Equals(body.team, data.team.Trim(), StringComparison.Ordinal)))
-            return;
-        
+       
         var point = transform.InverseTransformPoint(body.transform.position);
-        if (Mathf.Abs(point.x) <= size.x * 0.5f && Mathf.Abs(point.y) <= size.y * 0.5f)
-            current.Add(peer);
+        if (!(Mathf.Abs(point.x) <= size.x * 0.5f && Mathf.Abs(point.y) <= size.y * 0.5f))
+            return;
+            
+        if (!peer.HasValue && !NpcReplication.IsNpc(body, localBody))
+            return;
+            
+        if (!string.IsNullOrWhiteSpace(data.team) && !(peer.HasValue && TeamSystem.Enabled
+                ? TeamSystem.MatchesSpawnTeam(peer.Value, data.team)
+                : string.Equals(body.team, data.team.Trim(), StringComparison.Ordinal)))
+            return;
+
+        current.Add(peer.HasValue ? (peer.Value, null) : ((ushort)0, body));
     }
 
     private void Emit(bool added)

@@ -904,58 +904,47 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             SetPlaceholder(editor.teamField, "ID, name or color (empty = everyone)");
             return;
         }
-        if (marker.Instance.Data is PlayerDetectorData)
+        var detector = marker.Instance.Data is PlayerDetectorData;
+        if (detector)
         {
             RestoreNativeInspector();
             shownMarker = marker;
-            var zoneInputs = GetInputs();
-            var zoneFields = marker.Definition.Fields;
-            for (var index = 0; index < zoneInputs.Length; index++)
-            {
-                var input = zoneInputs[index];
-                if (input == null) continue;
-                input.interactable = false;
-                if (index < zoneFields.Length)
-                {
-                    SetEditable(input);
-                    var field = zoneFields[index];
-                    var label = GetLabels()[index];
-                    label.Let(it => it.text = field.Label);
-                    SetPlaceholder(input, field.Placeholder);
-                    if (!input.isFocused) input.SetTextWithoutNotify(field.Read(marker.Instance.Data));
-                }
-            }
-            SetEditable(editor.sizeXField);
-            SetEditable(editor.sizeYField);
-            var dimensions = marker.GetComponent<SpriteRenderer>().size;
-            if (!editor.sizeXField.isFocused) editor.sizeXField.SetTextWithoutNotify(dimensions.x.ToString());
-            if (!editor.sizeYField.isFocused) editor.sizeYField.SetTextWithoutNotify(dimensions.y.ToString());
-            return;
         }
         var inputs = GetInputs();
         var labels = GetLabels();
-        var fields = marker.Definition.Fields ?? new CustomPropField[0];
+        var fields = marker.Definition.Fields ?? [];
         var fieldIndex = 0;
         var secondary = false;
 
         for (var index = 0; index < inputs.Length; index++)
         {
             var visible = fieldIndex < fields.Length;
-            if (inputs[index] != null) inputs[index].gameObject.SetActive(visible);
+            if (detector && !visible) break;
+            var input = inputs[index];
+            input.Let(it => it.gameObject.SetActive(visible));
             if (!visible) continue;
 
             var field = fields[fieldIndex];
-            SetEditable(inputs[index]);
+            SetEditable(input);
             if (!secondary && labels[index] != null)
             {
                 labels[index].gameObject.SetActive(true);
                 labels[index].text = field.Label;
             }
-            SetPlaceholder(inputs[index], secondary ? field.SecondaryPlaceholder : field.Placeholder);
-            if (selectionChanged || !inputs[index].isFocused) inputs[index].SetTextWithoutNotify(secondary
+            SetPlaceholder(input, secondary ? field.SecondaryPlaceholder : field.Placeholder);
+            if (input != null && ((!detector && selectionChanged) || !input.isFocused)) input.SetTextWithoutNotify(secondary
                 ? field.ReadSecondary(marker.Instance.Data)
                 : field.Read(marker.Instance.Data));
             AdvanceField(fields, ref fieldIndex, ref secondary);
+        }
+
+        if (detector)
+        {
+            SetEditable(editor.sizeXField);
+            SetEditable(editor.sizeYField);
+            var dimensions = marker.GetComponent<SpriteRenderer>().size;
+            if (!editor.sizeXField.isFocused) editor.sizeXField.SetTextWithoutNotify(dimensions.x.ToString());
+            if (!editor.sizeYField.isFocused) editor.sizeYField.SetTextWithoutNotify(dimensions.y.ToString());
         }
     }
 
