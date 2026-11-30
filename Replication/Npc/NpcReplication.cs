@@ -395,10 +395,10 @@ internal sealed class NpcReplication : MonoBehaviour
         clientBodies[body] = created;
     }
 
-    private static bool IsNpc(BodyScript body, BodyScript localBody)
+    internal static bool IsNpc(BodyScript body, BodyScript? localBody)
     {
         if (body == null || !body.gameObject.scene.isLoaded) return false;
-        if (body.transform.root == localBody.transform.root) return false;
+        if (localBody != null && body.transform.root == localBody.transform.root) return false;
         if (body.isPlayer || body.GetComponentInParent<PlayerScript>() != null) return false;
         if (body.GetComponentInParent<NetworkReplica>() != null) return false;
         if (IsTailHelper(body)) return false;
@@ -1866,7 +1866,10 @@ internal sealed class NpcReplication : MonoBehaviour
                     target.Body.interpolation = RigidbodyInterpolation2D.None;
                 
                 var parent = isTail && tailJoint != null ? tailJoint.transConnect : transform.parent;
-                if (parent != null && proxy.TransformTargets.TryGetValue(parent, out var parentTarget))
+                var parentTarget = default(TransformTarget);
+                while (parent != null && !proxy.TransformTargets.TryGetValue(parent, out parentTarget))
+                    parent = isTail ? null : parent.parent;
+                if (parent != null)
                 {
                     var parentAmount = Mathf.Clamp01((now - parentTarget.StartedAt) / SnapshotInterval);
                     var parentPosition = Vector2.Lerp(parentTarget.From.Position, parentTarget.Target.Position, parentAmount);
