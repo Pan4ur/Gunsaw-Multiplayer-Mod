@@ -21,6 +21,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     private const string ServersUrl = "https://raw.githubusercontent.com/Pan4ur/Gunsaw-Multiplayer-Mod/main/Assets/servers.json";
     private const string DefaultLobbyServer = "pl.expie.fun";
     private const string DefaultRelayServer = "udp://" + DefaultLobbyServer + ":27015";
+    private const string HostedLobbyMissingMessage = "The lobby no longer exists on the server. Create it again.";
     private const string CWF = "com.Jimmyking.CustomWeaponFramework";
 
     internal static GunsawMultiplayerPlugin Instance { get; private set; }
@@ -71,6 +72,12 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     private string editedLocalLevelName = "";
     private string hostRelayKey = "";
     private float nextHeartbeat;
+    private bool heartbeatInFlight;
+    private int heartbeatFailures;
+    private float hostedLobbyClosedNoticeUntil;
+    internal string? HostedLobbyWarning => Time.unscaledTime < hostedLobbyClosedNoticeUntil
+        ? HostedLobbyMissingMessage
+        : heartbeatFailures >= 2 ? "Lobby server unreachable. Players may be unable to join." : null;
     private int lastHostedPeerListRevision = -1;
     private bool shuttingDown;
     private bool joinInProgress;
@@ -196,7 +203,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         multiplayerHud.Configure(sessionName, MultiplayerSession.IsHosting ? hostedLobbyDisplayName : lobbyName, visible);
         multiplayerLobbyUi.Configure(this);
 
-        if (MultiplayerSession.IsHosting && !string.IsNullOrEmpty(hostedLobbyId) &&
+        if (!heartbeatInFlight && MultiplayerSession.IsHosting && !string.IsNullOrEmpty(hostedLobbyId) &&
             lastHostedPeerListRevision != MultiplayerSession.PeerListRevision)
         {
             lastHostedPeerListRevision = MultiplayerSession.PeerListRevision;
@@ -790,6 +797,15 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         }
         var lobbyId = hostedLobbyId;
         var relayKey = hostRelayKey;
+        ClearHostedLobby();
+        status = "Lobby closed.";
+        return !string.IsNullOrEmpty(lobbyId) && !string.IsNullOrEmpty(relayKey)
+            ? DeleteHostedLobby(lobbyId, relayKey)
+            : Task.CompletedTask;
+    }
+
+    private void ClearHostedLobby()
+    {
         MultiplayerSession.Shutdown();
         hostedLobbyId = "";
         hostedLobbyDisplayName = "";
@@ -803,11 +819,9 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         receivedCustomLevelHash = loadedCustomLevelHash = "";
         receivedCustomLevelTransferId = 0;
         nextHeartbeat = 0f;
+        heartbeatInFlight = false;
+        heartbeatFailures = 0;
         lastHostedPeerListRevision = -1;
-        status = "Lobby closed.";
-        return !string.IsNullOrEmpty(lobbyId) && !string.IsNullOrEmpty(relayKey)
-            ? DeleteHostedLobby(lobbyId, relayKey)
-            : Task.CompletedTask;
     }
 
     internal void JoinLobby(string id)
@@ -979,6 +993,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
                 }
                 multiplayerLobbyUi.NoteAppliedLobbySettings(settings, requestedLobbyName);
                 avatarReplication.Configure(requestedPlayerName); multiplayerHud.ResetChat(); hostedLobbyId = lobbyId; hostedLobbyDisplayName = requestedLobbyName; hostRelayKey = relayKey; nextHeartbeat = Time.unscaledTime + 10f; status = "Lobby created, start a level.";
+                hostedLobbyClosedNoticeUntil = 0f;
                 headlessLobbyService.OnLobbyCreated(lobbyId, relayKey, server);
                 GunsawMultiplayer.MultiplayerApi.NotifyHostSettingsApplied();
             });
@@ -1138,9 +1153,15 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
             {
                 var responseBody = reader.ReadToEnd().Trim();
                 var detail = string.IsNullOrEmpty(responseBody) ? response.StatusDescription : responseBody;
-                throw new InvalidOperationException("Directory request failed (HTTP " + (int) response.StatusCode + "): " + detail, e);
+                throw new DirectoryHttpException(response.StatusCode, detail, e);
             }
         }
+    }
+
+    private sealed class DirectoryHttpException(HttpStatusCode statusCode, string detail, WebException inner)
+        : InvalidOperationException("Directory request failed (HTTP " + (int)statusCode + "): " + detail, inner)
+    {
+        internal HttpStatusCode StatusCode { get; } = statusCode;
     }
 
     private static string ReleaseRequest(string address)
@@ -1269,6 +1290,8 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
 
     private void SendHeartbeat()
     {
+        if (heartbeatInFlight) return;
+        heartbeatInFlight = true;
         var scene = MultiplayerSession.GetHostMapName();
         var players = MultiplayerSession.PlayerCount;
         var lobbyId = hostedLobbyId;
@@ -1276,8 +1299,26 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         var server = masterUrl.Value.TrimEnd('/');
         ThreadPool.QueueUserWorkItem(_ =>
         {
+            Exception? error = null;
             try { HttpAt(server, "PUT", "/v1/lobbies/" + lobbyId, "{\"players\":" + players + ",\"map\":\"" + EscapeJson(scene) + "\"}", "Bearer " + relayKey); }
-            catch (Exception exception) { Logger.LogInfo("Lobby heartbeat failed: " + exception.Message); }
+            catch (Exception exception)
+            {
+                error = exception;
+                Logger.LogInfo("Lobby heartbeat failed: " + exception.Message);
+            }
+            RunOnMainThread(() =>
+            {
+                if (shuttingDown || hostedLobbyId != lobbyId || hostRelayKey != relayKey) return;
+                heartbeatInFlight = false;
+                if (error is DirectoryHttpException { StatusCode: HttpStatusCode.NotFound })
+                {
+                    ClearHostedLobby();
+                    status = HostedLobbyMissingMessage;
+                    hostedLobbyClosedNoticeUntil = Time.unscaledTime + 15f;
+                }
+                else
+                    heartbeatFailures = error == null ? 0 : Math.Min(heartbeatFailures + 1, 2);
+            });
         });
     }
 

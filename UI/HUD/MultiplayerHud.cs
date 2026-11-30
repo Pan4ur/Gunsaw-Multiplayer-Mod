@@ -40,9 +40,10 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
     private int hostFps;
     private float lowHostFpsSince = -1f;
     private float nextHostFpsSoundAt;
-    private AudioSource hostFpsAlert;
+    private AudioSource warningAudioSource;
     private AudioSource chatMessageSound;
-    private GUIStyle hostFpsWarningStyle;
+    private GUIStyle? warningStyle;
+    private string? lastHostedLobbyWarning;
     private TMP_SpriteAsset spriteAsset;
     private PlayerScript slowmoHudPlayer;
     private readonly Dictionary<GameObject, bool> slowmoHudObjects = [];
@@ -157,6 +158,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         PlayerCarrySystem.Tick();
         ScoreboardSystem.Tick();
         UpdateHostFpsWarning();
+        UpdateHostedLobbyWarningSound();
         MultiplayerPerformance.AdvancedEnabled = networkStatsVisible;
         MultiplayerPerformance.Sample();
         if (networkStatsVisible && Input.GetKeyDown(KeyCode.C) &&
@@ -356,37 +358,52 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
 
     private void UpdateHostFpsAlertSound()
     {
-        if (!HostFpsWarningActive || hostFps >= 20 || !MultiplayerSession.IsActive) return;
-        if (hostFpsAlert == null)
+        if (!HostFpsWarningActive || hostFps >= 20 || !MultiplayerSession.IsActive ||
+            Time.unscaledTime < nextHostFpsSoundAt) return;
+        PlayWarningSound();
+        nextHostFpsSoundAt = Time.unscaledTime + 30f;
+    }
+
+    private void UpdateHostedLobbyWarningSound()
+    {
+        var warning = GunsawMultiplayerPlugin.Instance?.HostedLobbyWarning;
+        if (warning == lastHostedLobbyWarning) return;
+        lastHostedLobbyWarning = warning;
+        if (warning != null) PlayWarningSound();
+    }
+
+    private void PlayWarningSound()
+    {
+        if (warningAudioSource == null)
         {
-            hostFpsAlert = gameObject.AddComponent<AudioSource>();
-            hostFpsAlert.clip = Resources.Load<AudioClip>("Sounds/oxygenAlert");
-            hostFpsAlert.spatialBlend = 0f;
+            warningAudioSource = gameObject.AddComponent<AudioSource>();
+            warningAudioSource.clip = Resources.Load<AudioClip>("Sounds/oxygenAlert");
+            warningAudioSource.spatialBlend = 0f;
         }
-        if (hostFpsAlert.clip != null && Time.unscaledTime >= nextHostFpsSoundAt)
-        {
-            hostFpsAlert.PlayOneShot(hostFpsAlert.clip, 0.65f);
-            nextHostFpsSoundAt = Time.unscaledTime + 10f;
-        }
+        if (warningAudioSource.clip != null) warningAudioSource.PlayOneShot(warningAudioSource.clip, 0.65f);
     }
 
     private void OnGUI()
     {
-        if (!MultiplayerSession.IsActive || MultiplayerSession.IsHost || !HostFpsWarningActive) return;
-        if (hostFpsWarningStyle == null)
+        var warning = GunsawMultiplayerPlugin.Instance?.HostedLobbyWarning;
+        var color = Color.red;
+        if (warning == null)
         {
-            hostFpsWarningStyle = new GUIStyle(GUI.skin.label)
-            {
-                alignment = TextAnchor.LowerRight,
-                fontSize = 16,
-                fontStyle = FontStyle.Bold,
-                wordWrap = true
-            };
+            if (!MultiplayerSession.IsActive || MultiplayerSession.IsHost || !HostFpsWarningActive) return;
+            warning = "The host cannot handle the load. Issues with props are inevitable.";
+            if (hostFps >= 20) color = new Color(1f, 0.52f, 0f);
         }
-        hostFpsWarningStyle.normal.textColor = hostFps < 20 ? Color.red : new Color(1f, 0.52f, 0f);
+
+        warningStyle ??= new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.LowerRight,
+            fontSize = 16,
+            fontStyle = FontStyle.Bold,
+            wordWrap = true
+        };
+        warningStyle.normal.textColor = color;
         var icon = Mathf.FloorToInt(Time.unscaledTime * 2f) % 2 == 0 ? "[!]" : "[.]";
-        GUI.Label(new Rect(Screen.width - 570f, Screen.height - 72f, 550f, 52f),
-            icon + " The host cannot handle the load. Issues with props are inevitable.", hostFpsWarningStyle);
+        GUI.Label(new Rect(Screen.width - 570f, Screen.height - 72f, 550f, 52f), icon + " " + warning, warningStyle);
     }
 
     private void UpdateNetworkStatsWidget()
