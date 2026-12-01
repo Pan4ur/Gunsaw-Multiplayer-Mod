@@ -59,14 +59,19 @@ internal static class BlackoutRule
     private static bool applied;
     private static int appliedSceneHandle = int.MinValue;
     private static uint localSequence;
-    private static readonly System.Collections.Concurrent.ConcurrentQueue<IncomingHeadlamp> incomingHeadlamps = new();
-    private static readonly Dictionary<ushort, HeadlampPacket> headlampStates = new();
+    private static HeadlampState headlampState = new();
     private static readonly HashSet<Headlamp> headlamps = [];
     private static readonly HashSet<BlackoutShadowCaster> shadowCasters = [];
     private static BodyScript localBodyWithHeadlamp;
     private static bool restrictLightApplied;
     private static bool turnOffLampsApplied;
     private static AudioClip headlampToggleSound;
+
+    private sealed class HeadlampState
+    {
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<HeadlampPacket> Incoming = new();
+        internal readonly Dictionary<ushort, HeadlampPacket> States = new();
+    }
 
     internal static bool IsApplied => applied;
     internal static bool UseHeadlampShader => litMaterial != null && litMaterial == headlampMaterial;
@@ -120,10 +125,11 @@ internal static class BlackoutRule
                     ApplyToObject(tail.gameObject);
         DisableLights(body.gameObject);
 
+        var replica = NetworkAvatarManager.ReplicaForBody(body);
         var ownerId = body == PlayerScript.player?.bodyScript
             ? MultiplayerSession.LocalPeerId
-            : NetworkAvatarManager.ReplicaForBody(body)?.remotePeerId ?? 0;
-        if (ownerId != 0 && headlampStates.TryGetValue(ownerId, out var state))
+            : replica?.remotePeerId ?? 0;
+        if (ownerId != 0 && TryGetHeadlampState(ownerId, replica?.remotePeer, out var state))
             body.headTransform.GetComponentInChildren<Headlamp>(true)?.SetState(state.Enabled, state.Sequence);
     }
 
@@ -1031,40 +1037,52 @@ internal static class BlackoutRule
             return;
 
         var packet = new HeadlampPacket(MultiplayerSession.LocalPeerId, !lamp.Enabled, ++localSequence);
-        headlampStates[packet.OwnerId] = packet;
+        Volatile.Read(ref headlampState).States[packet.OwnerId] = new HeadlampPacket(packet.OwnerId, packet.Enabled, packet.Sequence, MultiplayerSession.LocalSessionSequence);
         lamp.SetState(packet.Enabled, packet.Sequence);
         PlayHeadlampSwitchSound();
         MultiplayerSession.Send(packet);
     }
 
-    internal static void ReceiveHeadlamp(ushort senderId, HeadlampPacket packet)
+    internal static void ResetHeadlampState() => Volatile.Write(ref headlampState, new HeadlampState());
+
+    internal static void EnqueueHeadlamp(HeadlampPacket packet) => Volatile.Read(ref headlampState).Incoming.Enqueue(packet);
+
+    private static bool TryGetHeadlampState(ushort ownerId, PeerState? connection, out HeadlampPacket state)
     {
-        if (packet.OwnerId != 0)
-            incomingHeadlamps.Enqueue(new IncomingHeadlamp(senderId, packet));
+        var buffer = Volatile.Read(ref headlampState);
+        if (!buffer.States.TryGetValue(ownerId, out state)) return false;
+        if (ownerId == MultiplayerSession.LocalPeerId)
+            return state.OwnerSession == MultiplayerSession.LocalSessionSequence && ReferenceEquals(buffer, Volatile.Read(ref headlampState));
+        return MultiplayerSession.TryGetPeerSession(ownerId, out var current, out var session) &&
+            ReferenceEquals(connection, current) && state.OwnerSession == session && ReferenceEquals(buffer, Volatile.Read(ref headlampState));
+    }
+
+    private static bool TryRememberHeadlamp(HeadlampState buffer, HeadlampPacket packet)
+    {
+        if (!MultiplayerSession.CanReceivePeerState(packet.OwnerId, packet.OwnerSession) ||
+            !ReferenceEquals(buffer, Volatile.Read(ref headlampState))) return false;
+        if (buffer.States.TryGetValue(packet.OwnerId, out var previous) &&
+            previous.OwnerSession == packet.OwnerSession && previous.Sequence >= packet.Sequence)
+            return false;
+        buffer.States[packet.OwnerId] = packet;
+        return true;
     }
 
     private static void ProcessHeadlampPackets()
     {
-        while (incomingHeadlamps.TryDequeue(out var incoming))
+        var buffer = Volatile.Read(ref headlampState);
+        while (buffer.Incoming.TryDequeue(out var packet))
         {
-            var packet = incoming.Packet;
-            if (MultiplayerSession.IsHost && incoming.SenderId != MultiplayerSession.LocalPeerId)
-            {
-                if (packet.OwnerId != incoming.SenderId)
-                    continue;
+            if (!TryRememberHeadlamp(buffer, packet)) continue;
+            if (MultiplayerSession.IsHost) MultiplayerSession.Send(packet);
+            if (!NetworkAvatarManager.replicas.TryGetValue(packet.OwnerId, out var replica) || replica == null ||
+                !TryGetHeadlampState(packet.OwnerId, replica.remotePeer, out var state))
+                continue;
 
-                MultiplayerSession.Send(packet);
-            }
-
-            headlampStates[packet.OwnerId] = packet;
-
-            var body = packet.OwnerId == MultiplayerSession.LocalPeerId
-                ? PlayerScript.player?.bodyScript
-                : NetworkAvatarManager.RemoteBodyForPeer(packet.OwnerId);
-
+            var body = replica.remoteBody;
             var lamp = body == null ? null : body.headTransform.GetComponentInChildren<Headlamp>(true);
             if (lamp != null)
-                lamp.SetState(packet.Enabled, packet.Sequence);
+                lamp.SetState(state.Enabled, state.Sequence);
         }
     }
 
@@ -1138,7 +1156,7 @@ internal static class BlackoutRule
         backgroundColors.Clear();
 
         appliedSceneHandle = int.MinValue;
-        headlampStates.Clear();
+        Volatile.Read(ref headlampState).States.Clear();
         headlamps.Clear();
         if (headlampRenderingSubscribed)
         {
@@ -1200,18 +1218,6 @@ internal static class BlackoutRule
         if (scarfLitMaterial != null)
             UnityEngine.Object.Destroy(scarfLitMaterial);
         scarfLitMaterial = null;
-    }
-}
-
-internal readonly struct IncomingHeadlamp
-{
-    internal readonly ushort SenderId;
-    internal readonly HeadlampPacket Packet;
-
-    internal IncomingHeadlamp(ushort senderId, HeadlampPacket packet)
-    {
-        SenderId = senderId;
-        Packet = packet;
     }
 }
 

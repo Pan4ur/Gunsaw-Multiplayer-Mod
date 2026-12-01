@@ -484,6 +484,20 @@ internal static class PropHuntSystem
         epoch = MultiplayerSession.CurrentSceneEpoch;
     }
 
+    internal static void ForgetPeer(ushort peerId)
+    {
+        round.ForgetPeer(peerId);
+        props.Remove(peerId);
+        alive.Remove(peerId);
+        hunters.Remove(peerId);
+        previousHunters.Remove(peerId);
+        shots.Remove(peerId);
+        if (disguises.TryGetValue(peerId, out var disguise) && disguise != null)
+            UnityEngine.Object.Destroy(disguise);
+        disguises.Remove(peerId);
+        broadcastAt = 0f;
+    }
+
     private static void Reset()
     {
         foreach (var disguise in disguises.Values)

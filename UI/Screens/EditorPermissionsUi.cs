@@ -7,16 +7,16 @@ internal sealed class EditorPermissionsUi
     private readonly GameObject permissionsRoot;
     private readonly RectTransform permissionsContent;
     private readonly TMP_Text template;
-    private readonly Action<ushort[]> setAllowedEditors;
+    private readonly Action<ushort, PeerState, bool> setEditorAccess;
     private ushort[] allowedEditors = [];
-    private readonly Dictionary<ushort, (GameObject Row, TMP_Text Name, Button Access)> permissionRows = new();
+    private readonly Dictionary<ushort, (GameObject Row, TMP_Text Name, Button Access, PeerState Connection)> permissionRows = new();
 
     internal bool IsOpen => permissionsRoot != null && permissionsRoot.activeSelf;
 
-    internal EditorPermissionsUi(TMP_Text template, Action<ushort[]> setAllowedEditors)
+    internal EditorPermissionsUi(TMP_Text template, Action<ushort, PeerState, bool> setEditorAccess, Action<bool> setAllEditorAccess)
     {
         this.template = template;
-        this.setAllowedEditors = setAllowedEditors;
+        this.setEditorAccess = setEditorAccess;
         permissionsRoot = new GameObject("Editor Permissions", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
         var canvas = permissionsRoot.GetComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -58,9 +58,9 @@ internal sealed class EditorPermissionsUi
         scroll.scrollSensitivity = 28f;
 
         PermissionButton(panel.transform, "Deny All", new Vector2(-144f, -253f), new Vector2(272f, 42f))
-            .onClick.AddListener(() => setAllowedEditors([]));
+            .onClick.AddListener(() => setAllEditorAccess(false));
         PermissionButton(panel.transform, "Allow All", new Vector2(144f, -253f), new Vector2(272f, 42f))
-            .onClick.AddListener(() => setAllowedEditors(MultiplayerSession.PeerIds()));
+            .onClick.AddListener(() => setAllEditorAccess(true));
         permissionsRoot.SetActive(false);
     }
 
@@ -90,6 +90,13 @@ internal sealed class EditorPermissionsUi
         for (var index = 0; index < peers.Length; index++)
         {
             var peer = peers[index];
+            var connection = MultiplayerSession.GetPeer(peer);
+            if (connection == null) continue;
+            if (permissionRows.TryGetValue(peer, out var previous) && !ReferenceEquals(previous.Connection, connection))
+            {
+                UnityEngine.Object.Destroy(previous.Row);
+                permissionRows.Remove(peer);
+            }
             if (!permissionRows.TryGetValue(peer, out var row))
             {
                 var root = PermissionPanel(permissionsContent, "Player", Vector2.zero, new Vector2(540f, 48f));
@@ -99,14 +106,12 @@ internal sealed class EditorPermissionsUi
                 name.richText = false;
                 name.overflowMode = TextOverflowModes.Ellipsis;
                 var access = PermissionButton(root.transform, "", new Vector2(185f, 0f), new Vector2(146f, 36f));
-                access.onClick.AddListener(() => setAllowedEditors(allowedEditors.Contains(peer)
-                    ? allowedEditors.Where(id => id != peer).ToArray()
-                    : allowedEditors.Concat(new[] { peer }).ToArray()));
-                row = (root, name, access);
+                access.onClick.AddListener(() => this.setEditorAccess(peer, connection, !allowedEditors.Contains(peer)));
+                row = (root, name, access, connection);
                 permissionRows.Add(peer, row);
             }
             row.Row.GetComponent<RectTransform>().anchoredPosition = new Vector2(0f, -32f - index * 56f);
-            row.Name.text = MultiplayerSession.PlayerName(peer);
+            row.Name.text = connection.Name;
             row.Access.GetComponentInChildren<TMP_Text>().text = allowedEditors.Contains(peer) ? "Allowed" : "Denied";
             MultiplayerLobbyUi.SetModeButton(row.Access, allowedEditors.Contains(peer));
         }

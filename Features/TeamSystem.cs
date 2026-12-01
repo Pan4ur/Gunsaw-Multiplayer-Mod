@@ -139,6 +139,8 @@ internal static partial class TeamSystem
         if (sender == MultiplayerSession.HostPeerId) Set(packet.PlayerId, packet.Team);
     }
 
+    internal static void ForgetPeer(ushort peerId) => playerTeams.Remove(peerId);
+
     internal static void SendAll(ushort peerId)
     {
         if (!MultiplayerSession.IsHost || !Enabled) return;

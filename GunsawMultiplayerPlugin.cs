@@ -15,7 +15,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
 {
     public const string PluginGuid = "com.gunsaw.multiplayer";
     public const string PluginName = "Gunsaw Multiplayer";
-    public const string PluginVersion = "0.5.3";
+    public const string PluginVersion = "0.5.4";
     private const string ReleasesApiUrl = "https://api.github.com/repos/Pan4ur/Gunsaw-Multiplayer-Mod/releases/latest";
     internal const string CustomLevelsUrl = "https://github.com/jimmyking9999999/gunsaw-level-editor-plus/raw/refs/heads/main/Levels.json";
     private const string ServersUrl = "https://raw.githubusercontent.com/Pan4ur/Gunsaw-Multiplayer-Mod/main/Assets/servers.json";
@@ -162,8 +162,16 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     {
         KeepMultiplayerRunningInBackground();
         if (headlessLobbyService.UpdateEarly()) return;
-        lock (mainThreadActionsLock)
-            while (mainThreadActions.Count > 0) mainThreadActions.Dequeue()();
+        while (true)
+        {
+            Action action;
+            lock (mainThreadActionsLock)
+            {
+                if (mainThreadActions.Count == 0) break;
+                action = mainThreadActions.Dequeue();
+            }
+            action();
+        }
         MultiplayerSession.UpdateConnection();
         MultiplayerSession.UpdateAddonChannels();
         ushort suggestingPeer;
@@ -1094,8 +1102,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
                     status = "The lobby directory reported a different player for the ban of " + playerName + ".";
                     return;
                 }
-                if (ReferenceEquals(MultiplayerSession.GetPeer(expectedPeerId), expectedPeer))
-                    MultiplayerSession.KickPeer(expectedPeerId, playerName + " was banned for 60 minutes.");
+                MultiplayerSession.KickPeer(expectedPeerId, playerName + " was banned for 60 minutes.", expectedPeer);
                 status = playerName + " was banned for 60 minutes.";
             });
         }
@@ -1327,11 +1334,30 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         var lobbyId = hostedLobbyId;
         var relayKey = hostRelayKey;
         if (string.IsNullOrEmpty(lobbyId) || string.IsNullOrEmpty(relayKey) || peerId == 0) return;
-        var server = masterUrl.Value.TrimEnd('/');
-        ThreadPool.QueueUserWorkItem(_ =>
+        RequestPeerRemoval(peerId, lobbyId, relayKey, masterUrl.Value.TrimEnd('/'), 1000);
+    }
+
+    private void RequestPeerRemoval(ushort peerId, string lobbyId, string relayKey, string server, int retryDelay)
+    {
+        _ = Task.Run(async () =>
         {
+            var retry = false;
             try { HttpAt(server, "DELETE", "/v1/lobbies/" + lobbyId + "/peers/" + peerId, null, "Bearer " + relayKey); }
-            catch (Exception exception) { Logger.LogInfo("Lobby peer removal failed: " + exception.Message); }
+            catch (DirectoryHttpException exception) when (exception.StatusCode == HttpStatusCode.NotFound) { }
+            catch (Exception exception)
+            {
+                LogInfo("Lobby peer removal failed: " + exception.Message);
+                retry = true;
+                await Task.Delay(retryDelay).ConfigureAwait(false);
+            }
+            RunOnMainThread(() =>
+            {
+                if (shuttingDown || hostedLobbyId != lobbyId || hostRelayKey != relayKey) return;
+                if (retry)
+                    RequestPeerRemoval(peerId, lobbyId, relayKey, server, Math.Min(retryDelay * 2, 10000));
+                else
+                    MultiplayerSession.CompletePeerRemoval(peerId);
+            });
         });
     }
 

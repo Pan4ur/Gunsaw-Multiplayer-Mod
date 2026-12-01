@@ -167,11 +167,11 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         string sender;
         string message;
         ushort senderId;
-        while (MultiplayerSession.TryTakeChat(out senderId, out sender, out message))
+        while (MultiplayerSession.TryTakeChat(out senderId, out sender, out message, out var connection))
         {
             if (ChatCommandSystem.TryBroadcastActionRequest(senderId, message)) continue;
             if (NetworkAvatarManager.TryBroadcastSwapRequest(senderId, message)) continue;
-            if (HeadlessLobbyService.Instance?.TryHandleLobbyChatCommand(senderId, message) == true) continue;
+            if (HeadlessLobbyService.Instance?.TryHandleLobbyChatCommand(senderId, connection, message) == true) continue;
             AddMessage(sender, message, false, senderId);
         }
 

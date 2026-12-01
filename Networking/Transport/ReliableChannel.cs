@@ -35,9 +35,9 @@ internal sealed class ReliableChannel
 
     internal int NextSequenceId() => Interlocked.Increment(ref sequence);
 
-    internal bool HasPending(ushort targetId, PacketType type)
+    internal bool HasPending(ushort targetId, int targetSession, PacketType type)
     {
-        lock (sync) return pending.Values.Any(packet => packet.Packet.TargetId == targetId && packet.Packet.Type == type);
+        lock (sync) return pending.Values.Any(packet => packet.Packet.TargetId == targetId && packet.Packet.TargetSession == targetSession && packet.Packet.Type == type);
     }
 
     internal bool Track(OutboundPacket packet) => Track(packet, out _);
@@ -131,6 +131,11 @@ internal sealed class ReliableChannel
         }
     }
 
+    internal void Discard(int sequenceId)
+    {
+        lock (sync) RemovePending(sequenceId);
+    }
+
     internal void RemovePeer(ushort peerId)
     {
         lock (sync)
@@ -141,10 +146,16 @@ internal sealed class ReliableChannel
             foreach (var id in expired) RemovePending(id);
             waitingByTarget.Remove(peerId);
             RTTByTarget.Remove(peerId);
+            for (var index = receivedOrder.Count; index > 0; index--)
+            {
+                var key = receivedOrder.Dequeue();
+                if ((ushort)(key >> 32) == peerId) received.Remove(key);
+                else receivedOrder.Enqueue(key);
+            }
         }
     }
 
-    internal bool TryUnwrap(ArraySegment<byte> packet, ushort senderId, long nowTimestamp, out ArraySegment<byte> innerPacket, out byte[] acknowledgement)
+    internal bool TryUnwrap(ArraySegment<byte> packet, ushort senderId, long nowTimestamp, out ArraySegment<byte> innerPacket, out byte[] acknowledgement, int senderSession = 0)
     {
         innerPacket = packet;
         acknowledgement = null;
@@ -160,7 +171,8 @@ internal sealed class ReliableChannel
             {
                 PendingPacket pendingPacket;
                 if (pending.TryGetValue(acknowledgedId, out pendingPacket) &&
-                    (pendingPacket.Packet.TargetId == 0 || pendingPacket.Packet.TargetId == senderId))
+                    (pendingPacket.Packet.TargetId == 0 ||
+                        pendingPacket.Packet.TargetId == senderId && pendingPacket.Packet.TargetSession == senderSession))
                 {
                     if (pendingPacket.InFlight)
                     {
@@ -215,7 +227,7 @@ internal sealed class ReliableChannel
         }
     }
 
-    internal void Reset()
+    internal void Reset(int initialSequence = 0)
     {
         lock (sync)
         {
@@ -227,7 +239,7 @@ internal sealed class ReliableChannel
             RTTByTarget.Clear();
             received.Clear();
             receivedOrder.Clear();
-            sequence = 0;
+            sequence = initialSequence;
             pendingBytes = 0;
         }
     }

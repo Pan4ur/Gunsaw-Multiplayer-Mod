@@ -2,8 +2,10 @@ internal static class UdpDatagram
 {
     internal const int FragmentPayload = 1000;
     internal const int MaxPacketLength = PacketCodec.MaxPayloadLength + PacketHeader.Size + ReliablePacket.HeaderSize;
-    internal const int RelayMetadataOffset = 7;
-    internal const int DirectMetadataOffset = 23;
+    internal const int RelaySessionOffset = 7;
+    internal const int RelayMetadataOffset = RelaySessionOffset + sizeof(int);
+    internal const int DirectSessionOffset = 23;
+    internal const int DirectMetadataOffset = DirectSessionOffset + sizeof(int);
     internal const int FragmentHeaderSize = 12;
     internal const int MaxDatagramLength = DirectMetadataOffset + FragmentHeaderSize + FragmentPayload;
 
@@ -18,7 +20,7 @@ internal static class UdpDatagram
         return Math.Max(1, (length + FragmentPayload - 1) / FragmentPayload);
     }
 
-    internal static int WriteFragment(byte[] buffer, OutboundPacket packet, int messageId, int index, ushort localPeerId, byte[] directKey = null)
+    internal static int WriteFragment(byte[] buffer, OutboundPacket packet, int messageId, int index, ushort localPeerId, byte[] directKey = null, int sessionSequence = 0)
     {
         var count = FragmentCount(packet.WireLength);
         if (index < 0 || index >= count) throw new ArgumentOutOfRangeException(nameof(index));
@@ -31,6 +33,7 @@ internal static class UdpDatagram
         buffer[4] = directKey == null ? (byte)3 : (byte)8;
         WriteUInt16(buffer, 5, directKey == null ? packet.TargetId : localPeerId);
         if (directKey != null) Buffer.BlockCopy(directKey, 0, buffer, 7, 16);
+        WriteInt32(buffer, metadata - sizeof(int), sessionSequence);
         WriteInt32(buffer, metadata, messageId);
         WriteUInt16(buffer, metadata + 4, (ushort)index);
         WriteUInt16(buffer, metadata + 6, (ushort)count);

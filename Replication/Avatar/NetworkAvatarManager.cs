@@ -15,7 +15,7 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
     private float nextIdentity;
     private static readonly Dictionary<int, BodyScript> lastDamageSources = new();
     private static readonly Dictionary<int, string> lastDamageSourceNames = new();
-    internal static readonly Dictionary<int, ushort> lastDamageSourcePeerIds = new();
+    private static readonly Dictionary<int, (ushort PeerId, PeerState? Connection)> lastDamageSourcePeers = new();
     private static readonly Dictionary<int, string> lastDamageWeapons = new();
     private static readonly Dictionary<int, float> lastDamageSourceTimes = new();
     private static readonly Dictionary<int, float> lastGrabSourceTimes = new();
@@ -60,10 +60,17 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
     {
         var local = LocalPlayerReplication.Instance;
         if (local == null || peerId == 0 || peerId == LocalPeerId) return null;
-        NetworkAvatarReplication replica;
-        if (replicas.TryGetValue(peerId, out replica) && replica != null) return replica;
+        var peer = GetPeer(peerId);
+        if (peer == null) return null;
+        if (replicas.TryGetValue(peerId, out var replica) && replica != null)
+        {
+            if (ReferenceEquals(replica.remotePeer, peer)) return replica;
+            replica.DestroyRemote();
+            UnityEngine.Object.Destroy(replica);
+        }
         replica = local.gameObject.AddComponent<NetworkAvatarReplication>();
         replica.remotePeerId = peerId;
+        replica.remotePeer = peer;
         replicas[peerId] = replica;
         return replica;
     }
@@ -117,7 +124,7 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
     {
         var stale = new List<ushort>();
         foreach (var pair in replicas)
-            if (pair.Value == null || !HasPeer(pair.Key)) stale.Add(pair.Key);
+            if (pair.Value == null || !ReferenceEquals(pair.Value.remotePeer, GetPeer(pair.Key))) stale.Add(pair.Key);
         foreach (var peerId in stale)
         {
             NetworkAvatarReplication replica;
@@ -1365,11 +1372,16 @@ weapon != activeShotState.Weapon) return;
     internal static void RecordNetworkPlayerDamageSource(BodyScript victim, PlayerDamagePacket packet)
     {
         if (victim == null) return;
-        var source = packet.SourcePeerId == LocalPeerId ? PlayerScript.player?.bodyScript :
-            NetworkAvatarManager.RemoteBodyForPeer(packet.SourcePeerId);
+        var sourcePeer = GetPeer(packet.SourcePeerId);
+        BodyScript? source = null;
+        if (packet.SourcePeerId == LocalPeerId)
+            source = PlayerScript.player?.bodyScript;
+        else if (sourcePeer != null && replicas.TryGetValue(packet.SourcePeerId, out var replica) &&
+                 replica != null && ReferenceEquals(replica.remotePeer, sourcePeer))
+            source = replica.remoteBody;
         if (source != null) SetDamageSource(victim, source, packet.SourceWeapon);
         else SetDamageSourceName(victim, packet.SourceName, packet.SourceWeapon);
-        if (packet.SourcePeerId != 0) lastDamageSourcePeerIds[victim.GetInstanceID()] = packet.SourcePeerId;
+        if (packet.SourcePeerId != 0) lastDamageSourcePeers[victim.GetInstanceID()] = (packet.SourcePeerId, sourcePeer);
     }
 
     private static string DamageSourceName(BodyScript source)
@@ -1748,11 +1760,14 @@ weapon != activeShotState.Weapon) return;
         return lastDamageSourceNames.TryGetValue(victim.GetInstanceID(), out name) ? name : "";
     }
 
-    internal static ushort DamageSourcePeerIdFor(BodyScript victim)
+    internal static ushort DamageSourcePeerIdFor(BodyScript victim) =>
+        victim == null ? (ushort)0 : ResolveDamageSourcePeerId(victim.GetInstanceID());
+
+    private static ushort ResolveDamageSourcePeerId(int victimId)
     {
-        if (victim == null) return 0;
-        ushort peerId;
-        return lastDamageSourcePeerIds.TryGetValue(victim.GetInstanceID(), out peerId) ? peerId : (ushort)0;
+        if (!lastDamageSourcePeers.TryGetValue(victimId, out var source)) return 0;
+        return source.PeerId == LocalPeerId ||
+            source.Connection != null && ReferenceEquals(source.Connection, GetPeer(source.PeerId)) ? source.PeerId : (ushort)0;
     }
 
     internal static void SetDamageSource(BodyScript victim, BodyScript source, string weaponName)
@@ -1760,11 +1775,12 @@ weapon != activeShotState.Weapon) return;
         var id = victim.GetInstanceID();
         lastDamageSources[id] = source;
         lastDamageSourceNames.Remove(id);
-        var player = PlayerScript.player;
-        var peerId = source == player?.bodyScript ? LocalPeerId :
-            NetworkAvatarManager.ReplicaForBody(source)?.remotePeerId ?? 0;
-        if (peerId == 0) lastDamageSourcePeerIds.Remove(id);
-        else lastDamageSourcePeerIds[id] = peerId;
+        if (source != null && source == PlayerScript.player?.bodyScript)
+            lastDamageSourcePeers[id] = (LocalPeerId, null);
+        else if (source != null && ReplicaForBody(source) is { } replica)
+            lastDamageSourcePeers[id] = (replica.remotePeerId, replica.remotePeer);
+        else
+            lastDamageSourcePeers.Remove(id);
         lastDamageSourceTimes[id] = Time.unscaledTime;
         if (string.IsNullOrEmpty(weaponName)) lastDamageWeapons.Remove(id);
         else lastDamageWeapons[id] = weaponName;
@@ -1775,7 +1791,7 @@ weapon != activeShotState.Weapon) return;
         if (victim == null) return;
         var id = victim.GetInstanceID();
         lastDamageSources.Remove(id);
-        lastDamageSourcePeerIds.Remove(id);
+        lastDamageSourcePeers.Remove(id);
         if (string.IsNullOrWhiteSpace(sourceName)) lastDamageSourceNames.Remove(id);
         else lastDamageSourceNames[id] = sourceName.Trim();
         lastDamageSourceTimes[id] = Time.unscaledTime;
@@ -1789,7 +1805,7 @@ weapon != activeShotState.Weapon) return;
         var id = victim.GetInstanceID();
         lastDamageSources.Remove(id);
         lastDamageSourceNames.Remove(id);
-        lastDamageSourcePeerIds.Remove(id);
+        lastDamageSourcePeers.Remove(id);
         lastDamageWeapons.Remove(id);
         lastDamageSourceTimes.Remove(id);
         lastGrabSourceTimes.Remove(id);
@@ -1819,7 +1835,7 @@ weapon != activeShotState.Weapon) return;
         {
             lastDamageSources.Remove(id);
             lastDamageSourceNames.Remove(id);
-            lastDamageSourcePeerIds.Remove(id);
+            lastDamageSourcePeers.Remove(id);
             lastDamageWeapons.Remove(id);
             lastDamageSourceTimes.Remove(id);
         }
@@ -1897,6 +1913,7 @@ weapon != activeShotState.Weapon) return;
         environmentalDeathCauseTimes[id] = Time.unscaledTime;
         lastDamageSources.Remove(id);
         lastDamageSourceNames.Remove(id);
+        lastDamageSourcePeers.Remove(id);
         lastDamageWeapons.Remove(id);
         lastDamageSourceTimes.Remove(id);
     }
@@ -1912,11 +1929,10 @@ weapon != activeShotState.Weapon) return;
     {
         if (!IsConnected || !IsHost || victim == null ||
             victim.isPlayer || !victim.isAlive) return;
-        var killer = DamageSourceFor(victim);
-        var replica = NetworkAvatarManager.ReplicaForBody(killer);
-        if (replica == null || replica.remotePeerId == 0) return;
+        var killerPeerId = DamageSourcePeerIdFor(victim);
+        if (killerPeerId == 0 || killerPeerId == LocalPeerId) return;
 
-        Send(new KillScreenEffectPacket(), replica.remotePeerId);
+        Send(new KillScreenEffectPacket(), killerPeerId);
         suppressNpcKillEffectFor = victim;
     }
 
@@ -2288,8 +2304,6 @@ weapon != activeShotState.Weapon) return;
             string identity;
             while (TryTakeIdentity(out senderId, out identity))
             {
-                if (IsHost)
-                    WorldReplication.Instance?.SendFullEnvironment(senderId);
                 var replica = NetworkAvatarManager.GetOrCreateReplica(senderId);
                 if (replica != null)
                     replica.pendingIdentity = identity;

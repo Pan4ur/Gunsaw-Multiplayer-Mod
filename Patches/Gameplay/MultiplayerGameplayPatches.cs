@@ -926,9 +926,7 @@ internal static class ClientNpcDeathPatch
         if (!MultiplayerSession.IsHosting && (localPlayer == null || localPlayer.bodyScript != __instance)) return;
         var victimName = DeathDisplayName(__instance);
         var killer = NetworkAvatarManager.DamageSourceFor(__instance);
-        var killerPeerId = killer == PlayerScript.player?.bodyScript ? MultiplayerSession.LocalPeerId :
-            NetworkAvatarManager.ReplicaForBody(killer)?.remotePeerId ?? 0;
-        if (killerPeerId == 0) killerPeerId = NetworkAvatarManager.DamageSourcePeerIdFor(__instance);
+        var killerPeerId = NetworkAvatarManager.DamageSourcePeerIdFor(__instance);
         if (MultiplayerSession.IsHosting && __instance.isPlayer && localPlayer != null &&
             localPlayer.bodyScript == __instance && killerPeerId != 0)
             ScoreboardSystem.RecordHostPvpKill(killerPeerId, MultiplayerSession.LocalPeerId);

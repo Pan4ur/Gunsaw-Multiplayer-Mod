@@ -5,6 +5,7 @@ using static NetworkAvatarUtilities;
 
 internal class NetworkAvatarReplication : MonoBehaviour
 {
+    internal PeerState? remotePeer;
     internal BodyScript remoteBody;
     internal Vector2 lastAuthoritativePosition;
     internal bool hasAuthoritativePosition;

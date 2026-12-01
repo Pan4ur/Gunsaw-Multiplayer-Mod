@@ -50,6 +50,18 @@ internal sealed class PropHuntRound
         Phase = PropHuntPhase.Waiting;
     }
 
+    internal void ForgetPeer(ushort peerId)
+    {
+        Props.Remove(peerId);
+        Alive.Remove(peerId);
+        Hunters.Remove(peerId);
+        changes.Remove(peerId);
+        stuns.Remove(peerId);
+        locators.Remove(peerId);
+        pushes.Remove(peerId);
+        kicks.Remove(peerId);
+    }
+
     internal void Advance(float now)
     {
         if (Phase != PropHuntPhase.Hiding && Phase != PropHuntPhase.Hunting) return;

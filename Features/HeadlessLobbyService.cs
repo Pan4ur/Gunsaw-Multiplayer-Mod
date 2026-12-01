@@ -40,8 +40,8 @@ internal sealed class HeadlessLobbyService : IDisposable
     private Timer keepAliveTimer;
     private int keepAliveInFlight;
     private string defaultMapJson = "";
-    private readonly Dictionary<string, HashSet<ushort>> votes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<ushort> knownPeers = new();
+    private readonly Dictionary<string, HashSet<PeerState>> votes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<ushort, PeerState> knownPeers = new();
 
     internal HeadlessLobbyService(GunsawMultiplayerPlugin plugin)
     {
@@ -177,21 +177,23 @@ internal sealed class HeadlessLobbyService : IDisposable
         Interlocked.Increment(ref fixedTicks);
     }
 
-    internal bool TryHandleLobbyChatCommand(ushort senderId, string message)
+    internal bool TryHandleLobbyChatCommand(ushort senderId, PeerState? sender, string message)
     {
         if (!IsEnabled || !MultiplayerSession.IsHost || string.IsNullOrWhiteSpace(message)) return false;
+        if (sender == null || !MultiplayerSession.TryGetPeerSession(senderId, out var current, out var session) ||
+            !ReferenceEquals(sender, current)) return false;
         var command = message.Trim();
         if (string.Equals(command, "!help", StringComparison.OrdinalIgnoreCase))
         {
-            SendHelp(senderId);
+            SendHelp(senderId, session);
             return true;
         }
         if (string.Equals(command, "!stop", StringComparison.OrdinalIgnoreCase))
         {
-            if (IsOperator(senderId)) 
+            if (IsOperator(sender))
                 Application.Quit(0);
             else 
-                SendChat("Only the lobby operator can stop the server.", senderId);
+                SendChat("Only the lobby operator can stop the server.", senderId, session);
             return true;
         }
         if (string.Equals(command, "!tps", StringComparison.OrdinalIgnoreCase))
@@ -205,19 +207,19 @@ internal sealed class HeadlessLobbyService : IDisposable
             return true;
         }
         if (string.Equals(command, "!votedefault", StringComparison.OrdinalIgnoreCase))
-            return RegisterVote(senderId, "default", "default map");
+            return RegisterVote(sender, "default", "default map");
         if (string.Equals(command, "!vote restart", StringComparison.OrdinalIgnoreCase))
-            return RegisterVote(senderId, "restart", "restart");
+            return RegisterVote(sender, "restart", "restart");
         const string changePrefix = "!vote change ";
         if (command.StartsWith(changePrefix, StringComparison.OrdinalIgnoreCase))
         {
             var target = command.Substring(changePrefix.Length).Trim();
             if (string.IsNullOrEmpty(target))
             {
-                SendChat("Usage: !vote change <map name or scene>", senderId);
+                SendChat("Usage: !vote change <map name or scene>", senderId, session);
                 return true;
             }
-            return RegisterVote(senderId, "change:" + target, "change to " + target);
+            return RegisterVote(sender, "change:" + target, "change to " + target);
         }
         return false;
     }
@@ -227,8 +229,10 @@ internal sealed class HeadlessLobbyService : IDisposable
         if (!MultiplayerSession.IsHosting) return;
         var peers = MultiplayerSession.PeerIds();
         foreach (var peerId in peers)
-            if (knownPeers.Add(peerId)) SendHelp(peerId);
-        knownPeers.RemoveWhere(peerId => Array.IndexOf(peers, peerId) < 0);
+            if (MultiplayerSession.TryGetPeerSession(peerId, out var connection, out var session) &&
+                (!knownPeers.TryGetValue(peerId, out var greeted) || !ReferenceEquals(greeted, connection)) &&
+                SendHelp(peerId, session))
+                knownPeers[peerId] = connection;
     }
 
     private void StartKeepAlive(string lobbyId, string relayKey, string directoryUrl)
@@ -302,11 +306,13 @@ internal sealed class HeadlessLobbyService : IDisposable
         }
     }
 
-    internal bool IsOperator(ushort senderId)
+    internal bool IsOperator(ushort senderId) =>
+        MultiplayerSession.GetPeer(senderId) is PeerState peer && IsOperator(peer);
+
+    private bool IsOperator(PeerState peer)
     {
-        var peer = MultiplayerSession.GetPeer(senderId);
-        return peer != null && (ReferenceEquals(peer, webOperator) ||
-            (!string.IsNullOrEmpty(operatorName) && string.Equals(peer.Name, operatorName, StringComparison.OrdinalIgnoreCase)));
+        return ReferenceEquals(peer, webOperator) ||
+            (!string.IsNullOrEmpty(operatorName) && string.Equals(peer.Name, operatorName, StringComparison.OrdinalIgnoreCase));
     }
 
     internal void SetOperator(PeerState? peer)
@@ -345,19 +351,22 @@ internal sealed class HeadlessLobbyService : IDisposable
         }
     }
 
-    private bool RegisterVote(ushort senderId, string target, string description)
+    private bool RegisterVote(PeerState voter, string target, string description)
     {
-        var isOperator = IsOperator(senderId);
+        var active = new HashSet<PeerState>(MultiplayerSession.PeerConnections());
+        if (!active.Contains(voter)) return true;
+        var isOperator = IsOperator(voter);
         if (!isOperator)
         {
-            foreach (var vote in votes.Values) vote.Remove(senderId);
+            foreach (var vote in votes.Values)
+                vote.RemoveWhere(peer => ReferenceEquals(peer, voter) || !active.Contains(peer));
             if (!votes.TryGetValue(target, out var voters))
             {
-                voters = new HashSet<ushort>();
+                voters = new HashSet<PeerState>();
                 votes[target] = voters;
             }
-            voters.Add(senderId);
-            var needed = MultiplayerSession.PeerIds().Length / 2 + 1;
+            voters.Add(voter);
+            var needed = active.Count / 2 + 1;
             SendChat("Vote " + description + ": " + voters.Count + "/" + needed + ".");
             if (voters.Count < needed) return true;
         }
@@ -504,15 +513,15 @@ internal sealed class HeadlessLobbyService : IDisposable
         return result;
     }
 
-    private static void SendHelp(ushort targetPeerId)
+    private static bool SendHelp(ushort targetPeerId, int targetSession)
     {
-        SendChat("Maps: !vote change <name>; scenes: actualLevel1/campaign6; !vote restart | !tps | !votedefault | !help | !stop", targetPeerId);
+        return SendChat("Maps: !vote change <name>; scenes: actualLevel1/campaign6; !vote restart | !tps | !votedefault | !help | !stop", targetPeerId, targetSession);
     }
 
-    private static void SendChat(string text, ushort targetPeerId = 0)
+    private static bool SendChat(string text, ushort targetPeerId = 0, int? targetSession = null)
     {
-        ChatPacket packet;
-        if (ChatService.TryCreate(text, true, out packet)) MultiplayerSession.Send(packet, targetPeerId);
+        return ChatService.TryCreate(text, true, out var packet) &&
+            MultiplayerSession.Send(packet, targetPeerId, targetSession: targetSession);
     }
 
     private void ApplyCommandLineOptions()

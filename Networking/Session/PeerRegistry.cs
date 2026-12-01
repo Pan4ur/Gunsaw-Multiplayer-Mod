@@ -40,4 +40,5 @@ internal sealed class PeerState
     internal string CharacterPrefab = "";
     internal long LastPacketTicks;
     internal int PingMs = -1;
+    internal int? ObservedSession;
 }

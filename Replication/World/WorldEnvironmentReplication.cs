@@ -340,13 +340,13 @@ public class WorldEnvironmentReplication
             fire.gameObject.SetActive(false);
     }
 
-    internal void SendFireStates(ushort peerId = 0)
+    internal void SendFireStates(ushort peerId, int targetSession)
     {
         foreach (var pair in WorldReplication.Instance.fires)
-            SendFireState(pair.Key, pair.Value, peerId);
+            SendFireState(pair.Key, pair.Value, peerId, targetSession);
     }
 
-    private void SendFireState(string id, FireScript f, ushort peerId = 0)
+    private void SendFireState(string id, FireScript f, ushort peerId = 0, int? targetSession = null)
     {
         if (f == null || string.IsNullOrEmpty(id)) return;
         var pos = f.transform.position;
@@ -356,7 +356,7 @@ public class WorldEnvironmentReplication
         var localPosition = parentBody == null ? Vector3.zero : parentBody.transform.InverseTransformPoint(pos);
         var localRotation = parentBody == null ? 0f : f.transform.eulerAngles.z - parentBody.transform.eulerAngles.z;
         MultiplayerSession.Send(new WorldFirePacket(true, id, pos.x, pos.y, f.transform.eulerAngles.z, f.fuel,
-            f.canIgnite, f.damageMult, f.fuelConsMult, parentId, localPosition.x, localPosition.y, localRotation), peerId);
+            f.canIgnite, f.damageMult, f.fuelConsMult, parentId, localPosition.x, localPosition.y, localRotation), peerId, targetSession: targetSession);
     }
 
     internal void ApplyClientLampBreak(string id, Vector2 point)

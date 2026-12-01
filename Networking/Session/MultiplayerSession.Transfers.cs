@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Text;
 
 internal static partial class MultiplayerSession
@@ -8,7 +9,7 @@ internal static partial class MultiplayerSession
 
     private static int QueueCustomLevelTransfer(string levelCode, ushort targetId = 0)
     {
-        byte[] data;
+        var transferId = Interlocked.Increment(ref customLevelTransferId);
         lock (statusLock)
         {
             if (!ReferenceEquals(cachedLevelCode, levelCode) || cachedLevelData == null)
@@ -16,23 +17,21 @@ internal static partial class MultiplayerSession
                 cachedLevelCode = levelCode;
                 cachedLevelData = Encoding.UTF8.GetBytes(levelCode);
             }
-            data = cachedLevelData;
+            var targets = targetId == 0 ? peers.Ids() : peers.Contains(targetId) ? new[] { targetId } : [];
+            if (!customLevelSender.TryEnqueue(cachedLevelData, transferId, targets))
+                throw new IOException("Custom level send backlog is full.");
         }
-        var transferId = Interlocked.Increment(ref customLevelTransferId);
-        var targets = targetId == 0 ? PeerIds() : new[] { targetId };
-        if (!customLevelSender.TryEnqueue(data, transferId, targets))
-            throw new IOException("Custom level send backlog is full.");
         sendSignal.Set();
         return transferId;
     }
 
-    private static void PumpSessionTransfers()
+    private static void PumpSessionTransfers(UdpClient client)
     {
         for (var i = 0; i < 16 && sendQueue.Available > 0; i++)
         {
             lock (statusLock)
             {
-                if (!customLevelSender.TrySendNext(CanSendLevelChunk, TrySendLevelChunk)) return;
+                if (client != socket || !customLevelSender.TrySendNext(CanSendLevelChunk, TrySendLevelChunk)) return;
             }
         }
     }

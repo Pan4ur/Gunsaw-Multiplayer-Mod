@@ -40,6 +40,15 @@ internal static class ScoreboardSystem
     private static bool preserveForNextScene;
 
     internal static PlayerPerformance ForPlayer(ushort peerId) => scores.TryGetValue(peerId, out var score) ? score : default;
+
+    internal static void ForgetPeer(ushort peerId)
+    {
+        scores.Remove(peerId);
+        hostKills.Remove(peerId);
+        hostKillStreaks.Remove(peerId);
+        hostPvpVictims.Remove(peerId);
+    }
+
     internal static void PreserveForNextScene() => preserveForNextScene = true;
 
     internal static void Tick()
@@ -131,9 +140,7 @@ internal static class ScoreboardSystem
     internal static void RecordHostNpcKill(BodyScript victim)
     {
         if (!MultiplayerSession.IsHost || victim == null || victim.isPlayer) return;
-        var killer = NetworkAvatarManager.DamageSourceFor(victim);
-        if (killer == null) return;
-        var peerId = killer == PlayerScript.player?.bodyScript ? MultiplayerSession.LocalPeerId : (NetworkAvatarManager.ReplicaForBody(killer)?.remotePeerId ?? 0);
+        var peerId = NetworkAvatarManager.DamageSourcePeerIdFor(victim);
         if (peerId != 0) RecordHostKill(peerId, false);
     }
 

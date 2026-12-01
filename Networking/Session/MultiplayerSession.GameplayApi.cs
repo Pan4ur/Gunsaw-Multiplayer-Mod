@@ -1,11 +1,12 @@
 internal static partial class MultiplayerSession
 {
-    internal static bool Send(IGamePacket packet, ushort targetPeerId = 0, bool? priority = null)
+    internal static bool Send(IGamePacket packet, ushort targetPeerId = 0, bool? priority = null, int? targetSession = null)
     {
-        return SendPacket(packet, targetPeerId, priority);
+        return SendPacket(packet, targetPeerId, priority, targetSession);
     }
 
-    internal static bool HasPendingReliablePacket(ushort peer, PacketType type) => reliableChannel.HasPending(peer, type);
+    internal static bool HasPendingReliablePacket(ushort peer, PacketType type) =>
+        TryResolveTargetSession(peer, out var session) && reliableChannel.HasPending(peer, session, type);
 
     internal static void UpdatePing()
     {
@@ -65,34 +66,19 @@ internal static partial class MultiplayerSession
         }
     }
 
-    internal static bool TryTakeWorldSnapshot(out byte[] data) => TryTakePayload(worldSnapshots, out _, out data);
+    internal static bool TryTakeWorldSnapshot(out byte[] data) => TryTakePacket(worldSnapshots, out _, out data);
     
     internal static bool TryTakeWorldEnvironment(out WorldEnvironmentPacket packet) => TryTakePacket(worldEnvironments, out _, out packet);
 
     internal static bool TryTakeDoorState(out ushort peerId, out DoorStatePacket packet) => TryTakePacket(doorStates, out peerId, out packet);
 
     internal static bool TryTakeWorldInput(out ushort peerId, out WorldInputPacket packet)
-    {
-        lock (statusLock)
-        {
-            var item = worldInputs.Count == 0 ? null : worldInputs.Dequeue();
-            peerId = item == null ? (ushort)0 : item.PeerId;
-            packet = item == null ? default : item.Packet;
-            return item != null;
-        }
-    }
+        => TryTakePacket(worldInputs, out peerId, out packet);
 
     internal static bool TryTakeWorldDamage(out WorldDamagePacket packet)
-    {
-        lock (statusLock)
-        {
-            var item = worldDamage.Count == 0 ? null : worldDamage.Dequeue();
-            packet = item == null ? default : item.Packet;
-            return item != null;
-        }
-    }
+        => TryTakePacket(worldDamage, out _, out packet);
 
-    internal static bool TryTakeNpcSnapshot(out byte[] data) => TryTakePayload(npcSnapshots, out _, out data);
+    internal static bool TryTakeNpcSnapshot(out byte[] data) => TryTakePacket(npcSnapshots, out _, out data);
 
     internal static bool TryTakeNpcDamage(out ushort peerId, out NpcDamagePacket packet) => TryTakePacket(npcDamage, out peerId, out packet);
 
@@ -103,57 +89,19 @@ internal static partial class MultiplayerSession
     internal static bool TryTakeWorldInteraction(out ushort peerId, out WorldInteractionPacket packet) => TryTakePacket(worldInteractions, out peerId, out packet);
 
     internal static bool TryTakePlayerDamage(out ushort peerId, out PlayerDamagePacket packet)
-    {
-        lock (statusLock)
-        {
-            var item = playerDamage.Count == 0 ? null : playerDamage.Dequeue();
-            peerId = item == null ? (ushort)0 : item.PeerId;
-            packet = item == null ? default : item.Packet;
-            return item != null;
-        }
-    }
+        => TryTakePacket(playerDamage, out peerId, out packet);
 
     internal static bool TryTakePvpDamage(out ushort peerId, out PlayerDamagePacket packet)
-    {
-        lock (statusLock)
-        {
-            var item = pvpDamage.Count == 0 ? null : pvpDamage.Dequeue();
-            peerId = item == null ? (ushort)0 : item.PeerId;
-            packet = item == null ? default : item.Packet;
-            return item != null;
-        }
-    }
+        => TryTakePacket(pvpDamage, out peerId, out packet);
 
     internal static bool TryTakeWorldFire(out WorldFirePacket packet)
-    {
-        lock (statusLock)
-        {
-            var item = worldFires.Count == 0 ? null : worldFires.Dequeue();
-            packet = item == null ? default : item.Packet;
-            return item != null;
-        }
-    }
+        => TryTakePacket(worldFires, out _, out packet);
 
     internal static bool TryTakeWorldExplosion(out WorldExplosionPacket packet)
-    {
-        lock (statusLock)
-        {
-            var item = worldExplosions.Count == 0 ? null : worldExplosions.Dequeue();
-            packet = item == null ? default : item.Packet;
-            return item != null;
-        }
-    }
+        => TryTakePacket(worldExplosions, out _, out packet);
 
     internal static bool TryTakeShotVisual(out ushort peerId, out ShotVisualPacket packet)
-    {
-        lock (statusLock)
-        {
-            var item = shotVisuals.Count == 0 ? null : shotVisuals.Dequeue();
-            peerId = item == null ? (ushort)0 : item.PeerId;
-            packet = item == null ? default : item.Packet;
-            return item != null;
-        }
-    }
+        => TryTakePacket(shotVisuals, out peerId, out packet);
 
     internal static bool TryTakePlayerState(out ushort peerId, out PlayerStatePacket packet)
     {
@@ -229,34 +177,78 @@ internal static partial class MultiplayerSession
         => TryTakePacket(playerPerformance, out peerId, out packet);
 
     internal static bool TryTakePlayerKill(out ushort peerId, out PlayerKillPacket packet)
-        => TryTakePacket(playerKills, out peerId, out packet);
+    {
+        lock (statusLock)
+        {
+            while (TryTakePacket(playerKills, out peerId, out var kill))
+            {
+                peers.TryGet(kill.Packet.KillerId, out var killer);
+                if (!ReferenceEquals(killer, kill.Killer)) continue;
+                packet = kill.Packet;
+                return true;
+            }
+            packet = default;
+            return false;
+        }
+    }
 
     internal static bool TryTakePlayerCarry(out ushort peerId, out PlayerCarryPacket packet)
-        => TryTakePacket(playerCarries, out peerId, out packet);
+    {
+        lock (statusLock)
+        {
+            var deferred = false;
+            for (var remaining = playerCarries.Count; remaining > 0; remaining--)
+            {
+                var item = playerCarries.Dequeue();
+                if (!peers.TryGet(item.PeerId, out var sender) || !ReferenceEquals(sender, item.Connection)) continue;
+                var carry = item.Packet;
+                if (carry.ExpiresAt != 0 && DateTime.UtcNow.Ticks >= carry.ExpiresAt) continue;
+                peers.TryGet(carry.Packet.CarrierId, out var carrier);
+                peers.TryGet(carry.Packet.TargetId, out var target);
+                if (carry.Carrier != null && !ReferenceEquals(carrier, carry.Carrier) ||
+                    carry.Target != null && !ReferenceEquals(target, carry.Target)) continue;
+                if (carrier == null && carry.Packet.CarrierId != localPeerId ||
+                    target == null && carry.Packet.TargetId != localPeerId)
+                {
+                    playerCarries.Enqueue(item);
+                    deferred = true;
+                    continue;
+                }
+                if (deferred)
+                    for (var unprocessed = remaining - 1; unprocessed > 0; unprocessed--)
+                        playerCarries.Enqueue(playerCarries.Dequeue());
+                peerId = item.PeerId;
+                packet = carry.Packet;
+                return true;
+            }
+            peerId = 0;
+            packet = default;
+            return false;
+        }
+    }
 
     internal static bool TryTakeHostFps(out ushort peerId, out HostFpsPacket packet)
         => TryTakePacket(hostFpsPackets, out peerId, out packet);
 
-    internal static bool TryTakeChat(out ushort peerId, out string sender, out string message)
+    internal static bool TryTakeChat(out ushort peerId, out string sender, out string message, out PeerState? connection)
     {
         lock (statusLock)
         {
-            var chat = chatMessages.Count == 0 ? null : chatMessages.Dequeue();
-            peerId = chat == null || chat.System ? (ushort)0 : chat.PeerId;
-            sender = chat == null || !chat.System ? PlayerName(peerId) : "SYSTEM";
-            message = chat == null ? "" : chat.Message;
-            return !string.IsNullOrEmpty(message);
-        }
-    }
-
-    private static bool TryTakePayload(Queue<PeerPayload> queue, out ushort peerId, out byte[] data)
-    {
-        lock (statusLock)
-        {
-            var item = queue.Count == 0 ? null : queue.Dequeue();
-            peerId = item == null ? (ushort)0 : item.PeerId;
-            data = item == null ? null : item.Data;
-            return item != null;
+            while (chatMessages.Count != 0)
+            {
+                var chat = chatMessages.Dequeue();
+                if (!peers.TryGet(chat.PeerId, out var current) || !ReferenceEquals(current, chat.Connection)) continue;
+                peerId = chat.System ? (ushort)0 : chat.PeerId;
+                sender = chat.System ? "SYSTEM" : current.Name;
+                message = chat.Message;
+                connection = chat.System ? null : current;
+                return true;
+            }
+            peerId = 0;
+            sender = "";
+            message = "";
+            connection = null;
+            return false;
         }
     }
 
@@ -264,10 +256,17 @@ internal static partial class MultiplayerSession
     {
         lock (statusLock)
         {
-            var item = queue.Count == 0 ? null : queue.Dequeue();
-            peerId = item == null ? (ushort)0 : item.PeerId;
-            packet = item == null ? default : item.Packet;
-            return item != null;
+            while (queue.Count != 0)
+            {
+                var item = queue.Dequeue();
+                if (!peers.TryGet(item.PeerId, out var current) || !ReferenceEquals(current, item.Connection)) continue;
+                peerId = item.PeerId;
+                packet = item.Packet;
+                return true;
+            }
+            peerId = 0;
+            packet = default;
+            return false;
         }
     }
 }

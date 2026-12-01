@@ -9,14 +9,19 @@ internal static partial class MultiplayerSession
         {
             while (receiveSocket == socket && relayConnected)
             {
-                var packet = ReadPacket(receiveSocket, out var senderId);
+                var packet = ReadPacket(receiveSocket, out var senderId, out var sessionSequence, out var viaRelay);
             if (packet.Array == null) return;
-            lock (statusLock)
-                if (isHost && blockedPeers.Contains(senderId)) continue;
             var decodedPacket = default(PayloadPacket);
             try
             {
-            if (!ProcessReliablePacket(ref packet, senderId)) continue;
+            if (packet.Count < PacketHeader.Size || !PacketHeader.TryRead(packet.Array, packet.Offset, out var header)) continue;
+            lock (statusLock)
+            {
+                if (receiveSocket != socket) return;
+                if (!AcceptPeerPacket(packet, senderId, sessionSequence, viaRelay)) continue;
+                if (header.Type is PacketType.Reliable or PacketType.ReliableAck &&
+                    !ProcessReliablePacket(ref packet, senderId, sessionSequence)) continue;
+            }
             if (!PacketCodec.TryDecode(packet, out decodedPacket)) continue;
             if (decodedPacket.Type is PacketType.AddonManifest or PacketType.AddonMessage)
             {
@@ -44,7 +49,7 @@ internal static partial class MultiplayerSession
                 Send(CreateHostScenePacket(hostScene, hostSceneEpoch), senderId, false);
                 Send(CreateSettingsPacket(), senderId);
                 SendPeerNames(senderId);
-                Send(new PeerNamePacket(senderId, connectedName));
+                Send(new PeerNamePacket(senderId, connectedName, PeerHelloSequence(senderId)));
                 GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() => TeamSystem.SendAll(senderId));
                 ObserverSystem.SendCurrentState(senderId);
                 SetStatus(connectedName + " connected. Sent scene " + hostScene + ".");
@@ -65,7 +70,30 @@ internal static partial class MultiplayerSession
                 var reader = new PacketReader(decodedPacket.Payload);
                 var peer = PeerNamePacket.Read(ref reader);
                 if (peer.PeerId == 0 || string.IsNullOrWhiteSpace(peer.Name)) continue;
-                lock (statusLock) TouchPeerLocked(peer.PeerId, NormalizePlayerName(peer.Name));
+                lock (statusLock)
+                {
+                    if (receiveSocket != socket) return;
+                    if (peer.HelloSequence != 0)
+                    {
+                        var known = peerHelloSequences.TryGetValue(peer.PeerId, out var previousSequence);
+                        if (known && previousSequence == peer.HelloSequence)
+                        {
+                            if (!IsPeerPresentOrTimedOut(peer.PeerId)) continue;
+                        }
+                        else
+                        {
+                            if (!RememberPeerHello(peer.PeerId, peer.HelloSequence)) continue;
+                            if (known || peers.TryGet(peer.PeerId, out var discovered) &&
+                                discovered.ObservedSession is int observed && observed != peer.HelloSequence)
+                            {
+                                DropPeer(peer.PeerId, false, PlayerName(peer.PeerId) + " left the lobby.");
+                                if (connectionMode != ConnectionMode.Relay) SendControlToRelay(UdpP2PEnable);
+                            }
+                        }
+                    }
+                    TouchPeerLocked(peer.PeerId, NormalizePlayerName(peer.Name));
+                    ReleasePendingHeadlamp(peer.PeerId, peer.HelloSequence);
+                }
             }
             else if (decodedPacket.Type == PacketType.Disconnect)
             {
@@ -76,21 +104,57 @@ internal static partial class MultiplayerSession
                     if (isHost || senderId != hostPeerId) continue;
                     var departedPeerId = disconnect.PeerId;
                     if (departedPeerId != 0 && departedPeerId != localPeerId && departedPeerId != senderId)
-                        DropPeer(departedPeerId, false, PlayerName(departedPeerId) + " left the lobby.");
+                    {
+                        lock (statusLock)
+                        {
+                            pendingHeadlamps.Remove((departedPeerId, disconnect.HelloSequence));
+                            if (disconnect.HelloSequence != 0)
+                            {
+                                if (peerHelloSequences.TryGetValue(departedPeerId, out var sequence))
+                                {
+                                    if (sequence != disconnect.HelloSequence)
+                                    {
+                                        RememberHelloSequence(departedPeerId, disconnect.HelloSequence);
+                                        continue;
+                                    }
+                                }
+                                else RememberPeerHello(departedPeerId, disconnect.HelloSequence);
+                            }
+                            DropPeer(departedPeerId, false, PlayerName(departedPeerId) + " left the lobby.");
+                        }
+                    }
                     continue;
                 }
-                if (isHost && senderId != localPeerId)
-                    Send(DisconnectPacket.PeerLeft(senderId));
-                var hostLeft = senderId == hostPeerId && !isHost;
-                DropPeer(senderId, hostLeft, hostLeft ? "Host closed the lobby." :
-                    PlayerName(senderId) + " left the lobby.");
+                if (isHost)
+                {
+                    lock (statusLock)
+                    {
+                        var sequence = PeerHelloSequence(senderId);
+                        if (disconnect.HelloSequence != sequence && (disconnect.HelloSequence != 0 || reusedPeers.Contains(senderId))) continue;
+                        if (senderId != localPeerId) Send(DisconnectPacket.PeerLeft(senderId, sequence));
+                        DropPeer(senderId, false, PlayerName(senderId) + " left the lobby.");
+                    }
+                }
+                else if (senderId == hostPeerId)
+                {
+                    if (disconnect.HelloSequence != 0 && disconnect.HelloSequence != Volatile.Read(ref localHelloSequence)) continue;
+                    DropPeer(senderId, true, "Host closed the lobby.");
+                }
+                else
+                {
+                    lock (statusLock)
+                    {
+                        pendingHeadlamps.Remove((senderId, sessionSequence));
+                        DropPeer(senderId, false, PlayerName(senderId) + " left the lobby.");
+                    }
+                }
                 continue;
             }
             else if (!isHost && decodedPacket.Type == PacketType.CustomLevel && senderId == hostPeerId)
             {
                 if (decodedPacket.Payload.Count < 12) continue;
                 var reader = new PacketReader(decodedPacket.Payload);
-                ReceiveCustomLevelChunk(CustomLevelPacket.Read(ref reader));
+                ReceiveCustomLevelChunk(receiveSocket, CustomLevelPacket.Read(ref reader));
             }
             else if (isHost && decodedPacket.Type == PacketType.CustomLevelSuggestion)
             {
@@ -109,6 +173,7 @@ internal static partial class MultiplayerSession
                 {
                     lock (statusLock)
                     {
+                        if (receiveSocket != socket) return;
                         if (payload == lastReceivedHostScene) continue;
                         var scene = payload;
                         var reload = false;
@@ -161,9 +226,14 @@ internal static partial class MultiplayerSession
                 var identity = identityPacket.Name + "\n" + identityPacket.Prefab;
                 lock (statusLock)
                 {
+                    if (receiveSocket != socket) return;
                     var name = NormalizePlayerName(identityPacket.Name);
-                    TouchPeerLocked(senderId, name);
-                    if (peers.TryGet(senderId, out var peer)) peer.CharacterPrefab = identityPacket.Prefab;
+                    var peer = TouchPeerLocked(senderId, name);
+                    if (peer != null)
+                    {
+                        peer.CharacterPrefab = identityPacket.Prefab;
+                        if (!isHost && senderId != hostPeerId) peer.ObservedSession = sessionSequence;
+                    }
                     identities.Enqueue(new PeerIdentity { PeerId = senderId, Identity = identity });
                     while (identities.Count > MaxPendingIdentities) identities.Dequeue();
                 }
@@ -340,63 +410,7 @@ internal static partial class MultiplayerSession
                     settings = SettingsPacket.Read(ref reader);
                 }
                 catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); continue; }
-                PvpEnabled = settings.PvpEnabled;
-                CanGrabPlayers = settings.CanGrabPlayers;
-                GrabOnlyUnconscious = CanGrabPlayers && settings.GrabOnlyUnconscious;
-                AllowRespawn = settings.AllowRespawn;
-                RespawnAtStart = settings.RespawnAtStart;
-                RespawnTimeSeconds = settings.RespawnTimeSeconds;
-                NumberOfLives = settings.NumberOfLives;
-                AutoRestart = settings.AutoRestart;
-                PlayerCollisions = settings.PlayerCollisions;
-                CheatsEnabled = settings.CheatsEnabled;
-                AllowSwap = settings.AllowSwap;
-                AllowScaleChanging = settings.AllowScaleChanging;
-                InitialScale = settings.InitialScale;
-                BrutalModeEnabled = settings.BrutalModeEnabled;
-                AllowObserver = settings.AllowObserver;
-                TeamsEnabled = settings.Teams;
-                TeamsCfg = settings.TeamsCfg;
-                StartingWeapon = settings.StartingWeapon;
-                RespawnWeapon = settings.RespawnWeapon;
-                PropHuntLocator = settings.PropHuntLocator;
-                PropHuntLocatorCooldown = settings.PropHuntLocatorCooldown;
-                PropHuntEnabled = settings.PropHunt;
-                PropHuntTime = settings.PropHuntTime;
-                PropHuntHunters = settings.PropHuntHunters;
-                PropHuntShotPenalty = settings.PropHuntShotPenalty;
-                PropHuntShotHealing = settings.PropHuntShotHealing;
-                PropHuntTelekinesisPenalty = settings.PropHuntTelekinesisPenalty;
-                PropHuntTelekinesisInterval = settings.PropHuntTelekinesisInterval;
-                PropHuntStunCooldown = settings.PropHuntStunCooldown;
-                PropHuntChangeCooldown = settings.PropHuntChangeCooldown;
-                GunGameEnabled = settings.GunGame;
-                GGSequence = settings.GGSequence;
-                GGOnDeath = settings.GGOnDeath;
-                StartingAmmo = settings.StartingAmmo;
-                RespawnAmmo = settings.RespawnAmmo;
-                UniformHP = settings.UniformHP;
-                UHPValue = settings.UHPValue;
-                HealthFactor = settings.HealthFactor;
-                RegenFactor = settings.RegenFactor;
-                NoNpcs = settings.NoNpcs;
-                BlackoutEnabled = settings.BlackoutEnabled;
-                TurnOffLamps = settings.TurnOffLamps;
-                RestrictLightEnabled = settings.RestrictLightEnabled;
-                HeadlampRadius = settings.HeadlampRadius;
-                HeadlampAngle = settings.HeadlampAngle;
-                LobbySettingsReceived = true;
-                var receivingSocket = receiveSocket;
-                GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
-                {
-                    if (socket != receivingSocket || isHost) return;
-                    TeamSystem.Configure(settings.Teams, settings.TeamsCfg);
-                    try { SawTuner.Receive(settings.SawTunerRevision, settings.SawTuner, settings.SawTunerPlayers, settings.SawTunerNpcs); }
-                    catch (ArgumentException exception) { GunsawMultiplayerPlugin.LogInfo("Rejected SawTuner settings: " + exception.Message); }
-                });
-                lock (statusLock)
-                    maxPlayers = Math.Max(2, Math.Min(64, (int)settings.MaxPlayers));
-                SetStatus("Lobby settings updated.");
+                ApplyReceivedSettings(receiveSocket, settings);
             }
             else if (decodedPacket.Type == PacketType.PropHunt)
             {
@@ -405,7 +419,11 @@ internal static partial class MultiplayerSession
                 {
                     var reader = new PacketReader(decodedPacket.Payload);
                     var state = PropHuntPacket.Read(ref reader);
-                    GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() => PropHuntSystem.Receive(senderId, state));
+                    var peer = GetPeer(senderId);
+                    GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
+                    {
+                        if (peer != null && ReferenceEquals(peer, GetPeer(senderId))) PropHuntSystem.Receive(senderId, state);
+                    });
                 }
                 catch (InvalidDataException exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
             }
@@ -415,7 +433,11 @@ internal static partial class MultiplayerSession
                 {
                     var reader = new PacketReader(decodedPacket.Payload);
                     var team = TeamPacket.Read(ref reader);
-                    GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() => TeamSystem.Receive(senderId, team));
+                    var peer = GetPeer(senderId);
+                    GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
+                    {
+                        if (peer != null && ReferenceEquals(peer, GetPeer(senderId))) TeamSystem.Receive(senderId, team);
+                    });
                 }
                 catch (System.Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
             }
@@ -627,19 +649,23 @@ internal static partial class MultiplayerSession
                 {
                     if (!string.IsNullOrEmpty(text) && receivedChatIds.Add(chatKey))
                     {
-                        chatMessages.Enqueue(new ChatMessage { PeerId = senderId, Message = text, System = system });
+                        var connection = TouchPeerLocked(senderId, null);
+                        if (connection != null)
+                            chatMessages.Enqueue(new ChatMessage { PeerId = senderId, Connection = connection, Message = text, System = system });
                         receivedChatOrder.Enqueue(chatKey);
                         while (receivedChatOrder.Count > 128)
                             receivedChatIds.Remove(receivedChatOrder.Dequeue());
                     }
                 }
             }
-            else if (decodedPacket.Type == PacketType.Headlamp && decodedPacket.Payload.Count == sizeof(ushort) + 1 + sizeof(uint))
+            else if (decodedPacket.Type == PacketType.Headlamp &&
+                     (decodedPacket.Payload.Count == HeadlampPacket.PayloadSize ||
+                      decodedPacket.Payload.Count == HeadlampPacket.PayloadSize + sizeof(int)))
             {
                 try
                 {
                     var reader = new PacketReader(decodedPacket.Payload);
-                    BlackoutRule.ReceiveHeadlamp(senderId, HeadlampPacket.Read(ref reader));
+                    ReceiveHeadlamp(receiveSocket, senderId, sessionSequence, HeadlampPacket.Read(ref reader));
                 }
                 catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
             }
@@ -681,7 +707,11 @@ internal static partial class MultiplayerSession
                 if (isHost && ping >= 0)
                     Send(new HostPingPacket(senderId, (ushort)ping));
             }
-            lock (statusLock) TouchPeerLocked(senderId, null);
+            lock (statusLock)
+            {
+                if (receiveSocket != socket) return;
+                TouchPeerLocked(senderId, null);
+            }
             }
             catch (Exception exception) when (exception is InvalidDataException || exception is EndOfStreamException ||
                 exception is ArgumentException || exception is FormatException || exception is OverflowException ||
@@ -692,14 +722,14 @@ internal static partial class MultiplayerSession
             }
         }
         catch (ObjectDisposedException) { }
-        catch (IOException) { if (receiveSocket == socket) DropRelay(!isHost, "Relay connection closed."); }
-        catch (SocketException) { if (receiveSocket == socket) DropRelay(!isHost, "UDP relay connection closed."); }
+        catch (IOException) { DropRelay(receiveSocket, !isHost, "Relay connection closed."); }
+        catch (SocketException) { DropRelay(receiveSocket, !isHost, "UDP relay connection closed."); }
         catch (OperationCanceledException) { }
         catch (Exception exception)
         {
             if (receiveSocket != socket) return;
             GunsawMultiplayerPlugin.LogInfo("UDP receiver stopped after an unexpected error: " + exception.GetType().Name + ": " + exception.Message);
-            DropRelay(!isHost, "Network protocol error; see multiplayer log.");
+            DropRelay(receiveSocket, !isHost, "Network protocol error; see multiplayer log.");
         }
     }
 
@@ -707,11 +737,11 @@ internal static partial class MultiplayerSession
         PacketType.EditorSnapshot or PacketType.EditorEdit or PacketType.EditorCommit or PacketType.EditorChecksum or
         PacketType.EditorClose or PacketType.EditorCloseReady;
 
-    private static bool CanReceiveEditorPacket(ushort peer, PacketType type)
+    private static bool CanReceiveEditorPacket(ushort peer, PacketType type, out PeerState peerState)
     {
         lock (statusLock)
         {
-            if (peer == localPeerId || !peers.Contains(peer))
+            if (!peers.TryGet(peer, out peerState) || peer == localPeerId)
                 return false;
 
             if (isHost)
@@ -723,7 +753,7 @@ internal static partial class MultiplayerSession
 
     private static void ReceiveEditorPacket(ushort peer, PayloadPacket payload)
     {
-        if (!CanReceiveEditorPacket(peer, payload.Type))
+        if (!CanReceiveEditorPacket(peer, payload.Type, out var peerState))
             return;
 
         try
@@ -745,7 +775,7 @@ internal static partial class MultiplayerSession
             if (reader.Remaining != 0)
                 throw new InvalidDataException("Trailing editor packet data.");
 
-            LevelEditorReplication.Enqueue(peer, packet, payload.Payload.Count);
+            LevelEditorReplication.Enqueue(peer, peerState, packet, payload.Payload.Count);
         }
         catch (Exception exception)
         {
@@ -778,17 +808,20 @@ internal static partial class MultiplayerSession
         if (packet.PeerId == 0 || packet.PeerId == localPeerId) return;
         lock (statusLock)
         {
-            TouchPeerLocked(packet.PeerId, null);
-            PeerState peer;
-            if (peers.TryGet(packet.PeerId, out peer)) peer.PingMs = packet.PingMs;
+            if (peers.TryGet(packet.PeerId, out var peer))
+            {
+                peer.LastPacketTicks = DateTime.UtcNow.Ticks;
+                peer.PingMs = packet.PingMs;
+            }
         }
     }
 
-    private static void ResetNetworkStats()
+    private static void ResetNetworkStats(int initialReliableSequence = 0)
     {
         PacketSequences.Reset();
         Interlocked.Exchange(ref transportMessageSequence, 0);
-        reliableChannel.Reset();
+        Volatile.Write(ref localHelloSequence, initialReliableSequence);
+        reliableChannel.Reset(initialReliableSequence);
         Interlocked.Exchange(ref receivedSnapshotPackets, 0);
         Interlocked.Exchange(ref lostSnapshotPackets, 0);
         Interlocked.Exchange(ref receivedBytes, 0);
@@ -817,25 +850,195 @@ internal static partial class MultiplayerSession
         }
     }
 
-    private static void DropPeer(ushort peerId, bool hostLeft, string message)
+    private static bool AcceptPeerPacket(ArraySegment<byte> packet, ushort senderId, int sessionSequence, bool viaRelay)
+    {
+        lock (statusLock)
+        {
+            if (senderId == 0 || senderId == localPeerId || (sessionSequence == 0) != (senderId == hostPeerId) ||
+                blockedPeers.Contains(senderId)) return false;
+
+            var known = peerHelloSequences.TryGetValue(senderId, out var previousSequence);
+            var active = peers.Contains(senderId);
+            var current = !known || active && previousSequence == sessionSequence;
+            if (!isHost)
+            {
+                if (known) return previousSequence == sessionSequence && IsPeerPresentOrTimedOut(senderId);
+                return !peers.TryGet(senderId, out var peer) || peer.ObservedSession is not int observed || observed == sessionSequence;
+            }
+
+            if (packet.Count < ReliablePacket.HeaderSize + PacketHeader.Size ||
+                !PacketHeader.TryRead(packet.Array, packet.Offset, out var envelope) || envelope.Type != PacketType.Reliable || envelope.Compressed ||
+                !PacketHeader.TryRead(packet.Array, packet.Offset + ReliablePacket.HeaderSize, out var hello) || hello.Type != PacketType.Hello || hello.Compressed)
+                return current;
+
+            var sequence = BitConverter.ToInt32(packet.Array, packet.Offset + PacketHeader.Size);
+            if (sequence != sessionSequence) return false;
+            if (known)
+            {
+                if (sequence == previousSequence) return active;
+                if (!viaRelay || !RememberPeerHello(senderId, sequence)) return false;
+                if (active)
+                {
+                    Send(DisconnectPacket.PeerLeft(senderId, previousSequence));
+                    DropPeer(senderId, false, PlayerName(senderId) + " left the lobby.", false);
+                    if (connectionMode != ConnectionMode.Relay) SendControlToRelay(UdpP2PEnable);
+                }
+                return true;
+            }
+            return RememberPeerHello(senderId, sequence);
+        }
+    }
+
+    internal static bool TryGetPeerSession(ushort peerId, out PeerState connection, out int sessionSequence)
+    {
+        lock (statusLock)
+        {
+            sessionSequence = 0;
+            return peers.TryGet(peerId, out connection) &&
+                (peerId == hostPeerId || peerHelloSequences.TryGetValue(peerId, out sessionSequence));
+        }
+    }
+
+    private static bool IsPeerPresentOrTimedOut(ushort peerId) => peers.Contains(peerId) || timedOutPeers.Contains(peerId);
+
+    internal static bool CanReceivePeerState(ushort peerId, int sessionSequence) =>
+        TryGetPeerSession(peerId, out _, out var current) && current == sessionSequence;
+
+    private static void ReceiveHeadlamp(UdpClient receiveSocket, ushort senderId, int senderSession, HeadlampPacket packet)
+    {
+        if (packet.OwnerId == 0) return;
+        if (packet.OwnerId == senderId)
+        {
+            if (packet.OwnerSession != 0) return;
+            packet = new HeadlampPacket(packet.OwnerId, packet.Enabled, packet.Sequence, senderSession);
+        }
+        else if (isHost || senderId != hostPeerId || packet.OwnerSession == 0) return;
+
+        lock (statusLock)
+        {
+            if (socket != receiveSocket || !relayConnected || packet.OwnerId == localPeerId) return;
+            if (CanReceivePeerState(packet.OwnerId, packet.OwnerSession))
+            {
+                BlackoutRule.EnqueueHeadlamp(packet);
+                return;
+            }
+            if (isHost) return;
+            var key = (packet.OwnerId, packet.OwnerSession);
+            if (pendingHeadlamps.TryGetValue(key, out var pending))
+            {
+                if (pending.Sequence >= packet.Sequence) return;
+            }
+            else
+            {
+                var hello = ((long)packet.OwnerId << 32) | (uint)packet.OwnerSession;
+                if (knownHellos.Contains(hello) &&
+                    (!timedOutPeers.Contains(packet.OwnerId) || PeerHelloSequence(packet.OwnerId) != packet.OwnerSession))
+                    return;
+                if (pendingHeadlamps.Count >= 128) pendingHeadlamps.Remove(pendingHeadlamps.Keys.First());
+            }
+            pendingHeadlamps[key] = packet;
+        }
+    }
+
+    private static void ReleasePendingHeadlamp(ushort peerId, int sessionSequence)
+    {
+        var key = (peerId, sessionSequence);
+        if (pendingHeadlamps.TryGetValue(key, out var packet))
+        {
+            pendingHeadlamps.Remove(key);
+            BlackoutRule.EnqueueHeadlamp(packet);
+        }
+    }
+
+    private static int PeerHelloSequence(ushort peerId)
+    {
+        lock (statusLock) return peerHelloSequences.TryGetValue(peerId, out var sequence) ? sequence : 0;
+    }
+
+    private static bool RememberHelloSequence(ushort peerId, int sequence)
+    {
+        var key = ((long)peerId << 32) | (uint)sequence;
+        if (!knownHellos.Add(key)) return false;
+        knownHelloOrder.Enqueue(key);
+        if (knownHelloOrder.Count > 512) knownHellos.Remove(knownHelloOrder.Dequeue());
+        return true;
+    }
+
+    private static bool RememberPeerHello(ushort peerId, int sequence)
+    {
+        if (!RememberHelloSequence(peerId, sequence)) return false;
+        if (peerHelloSequences.ContainsKey(peerId)) reusedPeers.Add(peerId);
+        peerHelloSequences[peerId] = sequence;
+        return true;
+    }
+
+    private static void DropPeer(ushort peerId, bool hostLeft, string message, bool removeFromDirectory = true, long? timedOutAt = null)
     {
         string departedName = "";
         var announceDeparture = false;
+        UdpClient? closingSocket = null;
         lock (statusLock)
         {
+            var localTimeout = timedOutAt.HasValue && !isHost && !hostLeft;
+            if (timedOutAt.HasValue)
+            {
+                if (!peers.TryGet(peerId, out var peer) || peer.LastPacketTicks >= timedOutAt.Value) return;
+                if (isHost && peerId != localPeerId) Send(DisconnectPacket.PeerLeft(peerId, PeerHelloSequence(peerId)));
+            }
+            var wasTimedOut = !localTimeout && timedOutPeers.Remove(peerId);
+            if (localTimeout)
+            {
+                timedOutPeers.Add(peerId);
+                if (addonPeers.TryGetValue(peerId, out var addonPeer)) addonPeer.ManifestSent = false;
+            }
+            else
+            {
+                if (wasTimedOut || peers.Contains(peerId)) p2pPeers.Remove(peerId);
+                addonPeers.Remove(peerId);
+            }
+            for (var index = playerCarries.Count; index > 0; index--)
+            {
+                var carry = playerCarries.Dequeue();
+                var packet = carry.Packet.Packet;
+                if (packet.CarrierId != peerId && packet.TargetId != peerId)
+                    playerCarries.Enqueue(carry);
+            }
             departedName = PlayerName(peerId);
-            addonPeers.Remove(peerId);
-            if (!peers.Remove(peerId)) return;
+            if (!peers.TryGet(peerId, out var departedPeer))
+            {
+                if (wasTimedOut) QueuePeerCleanup(peerId, null, false);
+                return;
+            }
+            peers.Remove(peerId);
             peerListRevision++;
-            p2pPeers.Remove(peerId);
+            snapshots.Remove(peerId);
+            playerStates.Remove(peerId);
+            playerSpecialLines.Remove(peerId);
+            receivedSnapshotSequences.Remove(peerId);
+            for (var index = identities.Count; index > 0; index--)
+            {
+                var identity = identities.Dequeue();
+                if (identity.PeerId != peerId) identities.Enqueue(identity);
+            }
+            for (var index = receivedChatOrder.Count; index > 0; index--)
+            {
+                var key = receivedChatOrder.Dequeue();
+                if ((ushort)(key >> 32) == peerId) receivedChatIds.Remove(key);
+                else receivedChatOrder.Enqueue(key);
+            }
             if (isHost && !hostLeft)
             {
-                disconnectedPeers.Enqueue(peerId);
+                if (removeFromDirectory)
+                {
+                    blockedPeers.Add(peerId);
+                    disconnectedPeers.Enqueue(peerId);
+                }
                 announceDeparture = true;
             }
             status = message;
             if (hostLeft)
             {
+                closingSocket = socket;
                 peers.Clear();
                 ClearPeerQueuesLocked();
                 hostDisconnectPending = true;
@@ -847,17 +1050,34 @@ internal static partial class MultiplayerSession
                 NumberOfLives = 0;
                 RespawnAtStart = false;
             }
+            else
+            {
+                customLevelSender.RemovePeer(peerId);
+                reliableChannel.RemovePeer(peerId);
+                fragmentReassembler.RemovePeer(peerId);
+                editorFragmentReassembler.RemovePeer(peerId);
+                sendQueue.RemovePeer(peerId);
+                QueuePeerCleanup(peerId, departedPeer, localTimeout);
+            }
             nextPingTicks = 0;
             pendingPingTicks = 0;
         }
-        if (hostLeft) CloseSocket();
-        else
-        {
-            customLevelSender.RemovePeer(peerId);
-            reliableChannel.RemovePeer(peerId);
-            sendQueue.RemovePeer(peerId);
-        }
+        if (closingSocket != null) CloseSocket(closingSocket);
         if (announceDeparture) BroadcastSystemChat(departedName + " left the game.", true);
+    }
+
+    private static void QueuePeerCleanup(ushort peerId, PeerState? departedPeer, bool localTimeout)
+    {
+        var currentSocket = socket;
+        GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
+        {
+            if (socket != currentSocket) return;
+            if (!localTimeout) TeamSystem.ForgetPeer(peerId);
+            if (departedPeer == null) return;
+            ScoreboardSystem.ForgetPeer(peerId);
+            PropHuntSystem.ForgetPeer(peerId);
+            LevelEditorReplication.ForgetPeer(peerId, departedPeer);
+        });
     }
 
     public static void BroadcastSystemChat(string message, bool yellow = false, bool richText = false)
@@ -942,7 +1162,7 @@ internal static partial class MultiplayerSession
     private static void SendPeerNames(ushort targetPeerId)
     {
         Send(new PeerNamePacket(localPeerId, localPlayerName), targetPeerId);
-        foreach (var peerId in PeerIds()) Send(new PeerNamePacket(peerId, PlayerName(peerId)), targetPeerId);
+        foreach (var peerId in PeerIds()) Send(new PeerNamePacket(peerId, PlayerName(peerId), PeerHelloSequence(peerId)), targetPeerId);
     }
 
     private static string EscapeRichText(string value)
@@ -950,10 +1170,9 @@ internal static partial class MultiplayerSession
         return (value ?? "").Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
     }
 
-    private static void DropRelay(bool hostLeft, string message)
+    private static void DropRelay(UdpClient current, bool hostLeft, string message)
     {
-        CloseSocket();
-        lock (statusLock)
+        CloseSocket(current, () =>
         {
             peers.Clear();
             ClearPeerQueuesLocked();
@@ -971,7 +1190,7 @@ internal static partial class MultiplayerSession
             }
             nextPingTicks = 0;
             pendingPingTicks = 0;
-        }
+        });
     }
 
     private static void ClearPeerQueuesLocked()
@@ -980,6 +1199,14 @@ internal static partial class MultiplayerSession
         receivedCustomLevelTransferId = 0;
         receivedCustomLevelComplete = false;
         blockedPeers.Clear();
+        timedOutPeers.Clear();
+        pendingHeadlamps.Clear();
+        BlackoutRule.ResetHeadlampState();
+        peerHelloSequences.Clear();
+        reusedPeers.Clear();
+        knownHellos.Clear();
+        knownHelloOrder.Clear();
+        disconnectedPeers.Clear();
         identities.Clear();
         snapshots.Clear();
         playerStates.Clear();
@@ -1024,40 +1251,20 @@ internal static partial class MultiplayerSession
     }
 
     private static void EnqueueWorldInteraction(ushort peerId, WorldInteractionPacket packet)
-    {
-        lock (statusLock)
-        {
-            TouchPeerLocked(peerId, null);
-            while (worldInteractions.Count >= MaxPendingEventPackets) worldInteractions.Dequeue();
-            worldInteractions.Enqueue(new PeerPacket<WorldInteractionPacket> { PeerId = peerId, Packet = packet });
-        }
-    }
+        => EnqueueEvent(worldInteractions, peerId, packet);
 
     private static void EnqueuePvpDamage(ushort peerId, PlayerDamagePacket packet)
-    {
-        lock (statusLock)
-        {
-            TouchPeerLocked(peerId, null);
-            while (pvpDamage.Count >= MaxPendingEventPackets) pvpDamage.Dequeue();
-            pvpDamage.Enqueue(new PeerPacket<PlayerDamagePacket> { PeerId = peerId, Packet = packet });
-        }
-    }
+        => EnqueueEvent(pvpDamage, peerId, packet);
 
     private static void EnqueueWorldDamage(ushort peerId, WorldDamagePacket packet)
-    {
-        lock (statusLock)
-        {
-            TouchPeerLocked(peerId, null);
-            while (worldDamage.Count >= MaxPendingEventPackets) worldDamage.Dequeue();
-            worldDamage.Enqueue(new PeerPacket<WorldDamagePacket> { PeerId = peerId, Packet = packet });
-        }
-    }
+        => EnqueueEvent(worldDamage, peerId, packet);
 
     private static void EnqueueLatestWorldInput(ushort peerId, WorldInputPacket packet)
     {
         lock (statusLock)
         {
-            TouchPeerLocked(peerId, null);
+            var connection = TouchPeerLocked(peerId, null);
+            if (connection == null) return;
             var retained = new Queue<PeerPacket<WorldInputPacket>>(worldInputs.Count + 1);
             while (worldInputs.Count > 0)
             {
@@ -1065,29 +1272,15 @@ internal static partial class MultiplayerSession
                 if (item.PeerId != peerId) retained.Enqueue(item);
             }
             while (retained.Count > 0) worldInputs.Enqueue(retained.Dequeue());
-            worldInputs.Enqueue(new PeerPacket<WorldInputPacket> { PeerId = peerId, Packet = packet });
+            worldInputs.Enqueue(new PeerPacket<WorldInputPacket> { PeerId = peerId, Connection = connection, Packet = packet });
         }
     }
 
     private static void EnqueuePlayerDamage(ushort peerId, PlayerDamagePacket packet)
-    {
-        lock (statusLock)
-        {
-            TouchPeerLocked(peerId, null);
-            while (playerDamage.Count >= MaxPendingEventPackets) playerDamage.Dequeue();
-            playerDamage.Enqueue(new PeerPacket<PlayerDamagePacket> { PeerId = peerId, Packet = packet });
-        }
-    }
+        => EnqueueEvent(playerDamage, peerId, packet);
 
     private static void EnqueueShotVisual(ushort peerId, ShotVisualPacket packet)
-    {
-        lock (statusLock)
-        {
-            TouchPeerLocked(peerId, null);
-            while (shotVisuals.Count >= MaxPendingEventPackets) shotVisuals.Dequeue();
-            shotVisuals.Enqueue(new PeerPacket<ShotVisualPacket> { PeerId = peerId, Packet = packet });
-        }
-    }
+        => EnqueueEvent(shotVisuals, peerId, packet);
 
     private static void EnqueueReloadEffect(ushort peerId, ReloadEffectPacket packet)
         => EnqueueEvent(reloadEffects, peerId, packet);
@@ -1126,10 +1319,35 @@ internal static partial class MultiplayerSession
         => EnqueueEvent(playerPerformance, peerId, packet);
 
     private static void EnqueuePlayerKill(ushort peerId, PlayerKillPacket packet)
-        => EnqueueEvent(playerKills, peerId, packet);
+    {
+        lock (statusLock)
+        {
+            peers.TryGet(packet.KillerId, out var killer);
+            if (killer == null && packet.KillerId != localPeerId) return;
+            EnqueueEvent(playerKills, peerId, (packet, killer));
+        }
+    }
 
     private static void EnqueuePlayerCarry(ushort peerId, PlayerCarryPacket packet)
-        => EnqueueEvent(playerCarries, peerId, packet);
+    {
+        lock (statusLock)
+        {
+            peers.TryGet(packet.CarrierId, out var carrier);
+            peers.TryGet(packet.TargetId, out var target);
+            var waitForCarrier = carrier == null && packet.CarrierId != localPeerId;
+            var waitForTarget = target == null && packet.TargetId != localPeerId;
+            if (packet.CarrierId == 0 || packet.TargetId == 0 || packet.CarrierId == packet.TargetId) return;
+            if ((waitForCarrier || waitForTarget) &&
+                (isHost || peerId != hostPeerId ||
+                 waitForCarrier && IsConfirmedDeparture(packet.CarrierId) ||
+                 waitForTarget && IsConfirmedDeparture(packet.TargetId))) return;
+            var expiresAt = waitForCarrier || waitForTarget ? DateTime.UtcNow.Ticks + PeerTimeoutTicks : 0;
+            EnqueueEvent(playerCarries, peerId, (packet, carrier, target, expiresAt));
+        }
+    }
+
+    private static bool IsConfirmedDeparture(ushort peerId) =>
+        peerHelloSequences.ContainsKey(peerId) && !IsPeerPresentOrTimedOut(peerId);
 
     private static void EnqueueHostFps(ushort peerId, HostFpsPacket packet)
         => EnqueueEvent(hostFpsPackets, peerId, packet);
@@ -1144,24 +1362,27 @@ internal static partial class MultiplayerSession
     {
         lock (statusLock)
         {
-            TouchPeerLocked(peerId, null);
+            var connection = TouchPeerLocked(peerId, null);
+            if (connection == null) return;
             while (queue.Count >= MaxPendingEventPackets) queue.Dequeue();
-            queue.Enqueue(new PeerPacket<TPacket> { PeerId = peerId, Packet = packet });
+            queue.Enqueue(new PeerPacket<TPacket> { PeerId = peerId, Connection = connection, Packet = packet });
         }
     }
 
-    private static void EnqueueLatestPayload(Queue<PeerPayload> queue, ushort peerId, byte[] data)
+    private static void EnqueueLatestPayload(Queue<PeerPacket<byte[]>> queue, ushort peerId, byte[] data)
     {
         lock (statusLock)
         {
+            var connection = TouchPeerLocked(peerId, null);
+            if (connection == null) return;
             if (ReferenceEquals(queue, worldSnapshots))
             {
                 try
                 {
                     foreach (var pending in queue)
                     {
-                        if (pending.PeerId != peerId) continue;
-                        var merged = WorldSnapshotPacket.Merge(new ArraySegment<byte>(pending.Data), new ArraySegment<byte>(data));
+                        if (!ReferenceEquals(pending.Connection, connection)) continue;
+                        var merged = WorldSnapshotPacket.Merge(new ArraySegment<byte>(pending.Packet), new ArraySegment<byte>(data));
                         var writer = new PacketWriter(128);
                         merged.Write(ref writer);
                         data = writer.ToArray();
@@ -1173,10 +1394,9 @@ internal static partial class MultiplayerSession
                     return;
                 }
             }
-            TouchPeerLocked(peerId, null);
             if (queue.Count > 0)
             {
-                var retained = new Queue<PeerPayload>(queue.Count + 1);
+                var retained = new Queue<PeerPacket<byte[]>>(queue.Count + 1);
                 while (queue.Count > 0)
                 {
                     var item = queue.Dequeue();
@@ -1184,7 +1404,7 @@ internal static partial class MultiplayerSession
                 }
                 while (retained.Count > 0) queue.Enqueue(retained.Dequeue());
             }
-            queue.Enqueue(new PeerPayload { PeerId = peerId, Data = data });
+            queue.Enqueue(new PeerPacket<byte[]> { PeerId = peerId, Connection = connection, Packet = data });
         }
     }
 
@@ -1192,7 +1412,8 @@ internal static partial class MultiplayerSession
     {
         lock (statusLock)
         {
-            TouchPeerLocked(peerId, null);
+            var connection = TouchPeerLocked(peerId, null);
+            if (connection == null) return;
             if (worldEnvironments.Count > 0)
             {
                 var retained = new Queue<PeerPacket<WorldEnvironmentPacket>>(worldEnvironments.Count + 1);
@@ -1203,18 +1424,25 @@ internal static partial class MultiplayerSession
                 }
                 while (retained.Count > 0) worldEnvironments.Enqueue(retained.Dequeue());
             }
-            worldEnvironments.Enqueue(new PeerPacket<WorldEnvironmentPacket> { PeerId = peerId, Packet = packet });
+            worldEnvironments.Enqueue(new PeerPacket<WorldEnvironmentPacket> { PeerId = peerId, Connection = connection, Packet = packet });
         }
     }
 
-    private static void TouchPeerLocked(ushort peerId, string name)
+    private static PeerState? TouchPeerLocked(ushort peerId, string name)
     {
-        if (peerId == 0 || peerId == localPeerId) return;
+        if (peerId == 0 || peerId == localPeerId || blockedPeers.Contains(peerId)) return null;
         var existed = peers.Contains(peerId);
         PeerState peer;
         peer = peers.Touch(peerId, DateTime.UtcNow.Ticks);
-        if (!existed) peerListRevision++;
+        if (!existed)
+        {
+            timedOutPeers.Remove(peerId);
+            peerListRevision++;
+            if (peerId == hostPeerId) ReleasePendingHeadlamp(peerId, 0);
+            else if (peerHelloSequences.TryGetValue(peerId, out var session)) ReleasePendingHeadlamp(peerId, session);
+        }
         if (!string.IsNullOrEmpty(name)) peer.Name = NormalizePlayerName(name);
+        return peer;
     }
 
     private static void ReceiveNpcChunk(ushort senderId, NpcSnapshotPacket packet)
@@ -1261,7 +1489,71 @@ internal static partial class MultiplayerSession
         }
     }
 
-    private static void ReceiveCustomLevelChunk(CustomLevelPacket packet)
+    private static void ApplyReceivedSettings(UdpClient receiveSocket, SettingsPacket settings)
+    {
+        lock (statusLock)
+        {
+            if (receiveSocket != socket) return;
+            PvpEnabled = settings.PvpEnabled;
+            CanGrabPlayers = settings.CanGrabPlayers;
+            GrabOnlyUnconscious = CanGrabPlayers && settings.GrabOnlyUnconscious;
+            AllowRespawn = settings.AllowRespawn;
+            RespawnAtStart = settings.RespawnAtStart;
+            RespawnTimeSeconds = settings.RespawnTimeSeconds;
+            NumberOfLives = settings.NumberOfLives;
+            AutoRestart = settings.AutoRestart;
+            PlayerCollisions = settings.PlayerCollisions;
+            CheatsEnabled = settings.CheatsEnabled;
+            AllowSwap = settings.AllowSwap;
+            AllowScaleChanging = settings.AllowScaleChanging;
+            InitialScale = settings.InitialScale;
+            BrutalModeEnabled = settings.BrutalModeEnabled;
+            AllowObserver = settings.AllowObserver;
+            TeamsEnabled = settings.Teams;
+            TeamsCfg = settings.TeamsCfg;
+            StartingWeapon = settings.StartingWeapon;
+            RespawnWeapon = settings.RespawnWeapon;
+            PropHuntLocator = settings.PropHuntLocator;
+            PropHuntLocatorCooldown = settings.PropHuntLocatorCooldown;
+            PropHuntEnabled = settings.PropHunt;
+            PropHuntTime = settings.PropHuntTime;
+            PropHuntHunters = settings.PropHuntHunters;
+            PropHuntShotPenalty = settings.PropHuntShotPenalty;
+            PropHuntShotHealing = settings.PropHuntShotHealing;
+            PropHuntTelekinesisPenalty = settings.PropHuntTelekinesisPenalty;
+            PropHuntTelekinesisInterval = settings.PropHuntTelekinesisInterval;
+            PropHuntStunCooldown = settings.PropHuntStunCooldown;
+            PropHuntChangeCooldown = settings.PropHuntChangeCooldown;
+            GunGameEnabled = settings.GunGame;
+            GGSequence = settings.GGSequence;
+            GGOnDeath = settings.GGOnDeath;
+            StartingAmmo = settings.StartingAmmo;
+            RespawnAmmo = settings.RespawnAmmo;
+            UniformHP = settings.UniformHP;
+            UHPValue = settings.UHPValue;
+            HealthFactor = settings.HealthFactor;
+            RegenFactor = settings.RegenFactor;
+            NoNpcs = settings.NoNpcs;
+            BlackoutEnabled = settings.BlackoutEnabled;
+            TurnOffLamps = settings.TurnOffLamps;
+            RestrictLightEnabled = settings.RestrictLightEnabled;
+            HeadlampRadius = settings.HeadlampRadius;
+            HeadlampAngle = settings.HeadlampAngle;
+            maxPlayers = Math.Max(2, Math.Min(64, (int)settings.MaxPlayers));
+            status = "Lobby settings updated.";
+            LobbySettingsReceived = true;
+        }
+
+        GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
+        {
+            if (socket != receiveSocket || isHost) return;
+            TeamSystem.Configure(settings.Teams, settings.TeamsCfg);
+            try { SawTuner.Receive(settings.SawTunerRevision, settings.SawTuner, settings.SawTunerPlayers, settings.SawTunerNpcs); }
+            catch (ArgumentException exception) { GunsawMultiplayerPlugin.LogInfo("Rejected SawTuner settings: " + exception.Message); }
+        });
+    }
+
+    private static void ReceiveCustomLevelChunk(UdpClient receiveSocket, CustomLevelPacket packet)
     {
         var transferId = packet.TransferId;
         var chunkIndex = packet.ChunkIndex;
@@ -1272,6 +1564,7 @@ internal static partial class MultiplayerSession
 
         lock (statusLock)
         {
+            if (receiveSocket != socket) return;
             if (receivedCustomLevelTransferId == transferId && receivedCustomLevelComplete)
                 return;
                 

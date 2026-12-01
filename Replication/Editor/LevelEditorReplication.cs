@@ -9,13 +9,14 @@ internal sealed class LevelEditorReplication : MonoBehaviour
     private static LevelEditorReplication? instance;
     private const float CursorSyncInterval = 1f / 30f;
     private const int MaxBufferedBytes = 16 * 1024 * 1024;
-    private static readonly ConcurrentQueue<(ushort Peer, IGamePacket Packet, int Size)> incoming = new();
+    private static readonly ConcurrentQueue<(ushort Peer, PeerState Connection, IGamePacket Packet, int Size)> incoming = new();
     private static long incomingBytes;
     private static int captureAfterFrame;
     private readonly Dictionary<Guid, LevelPartGame> objects = new();
     private readonly Dictionary<ushort, Cursor> cursors = new();
-    private readonly Dictionary<ushort, int> processed = new();
-    private readonly Dictionary<ushort, float> lastSnapshot = new();
+    private readonly Dictionary<PeerState, int> processed = new();
+    private readonly Dictionary<ushort, PeerState> allowedPeers = new();
+    private readonly Dictionary<ushort, (PeerState Connection, float SentAt)> lastSnapshot = new();
     private readonly Dictionary<int, (EditorCommitPacket Packet, int Size)> buffered = new();
     private EditorDocument document = new();
     private LevelEditor? editor;
@@ -132,7 +133,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
 
     internal static void DeferCapture() => captureAfterFrame = Time.frameCount + 1;
 
-    internal static void Enqueue(ushort peer, IGamePacket packet, int size)
+    internal static void Enqueue(ushort peer, PeerState connection, IGamePacket packet, int size)
     {
         if (incoming.Count >= 2048) 
             return;
@@ -143,7 +144,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
             return;
         }
         
-        incoming.Enqueue((peer, packet, size));
+        incoming.Enqueue((peer, connection, packet, size));
     }
 
     private void Awake() => instance = this;
@@ -193,7 +194,8 @@ internal sealed class LevelEditorReplication : MonoBehaviour
             for (var i = 0; i < 256 && incoming.TryDequeue(out var item); i++)
             {
                 Interlocked.Add(ref incomingBytes, -item.Size);
-                Receive(item.Peer, item.Packet, item.Size);
+                if (ReferenceEquals(item.Connection, MultiplayerSession.GetPeer(item.Peer)))
+                    Receive(item.Peer, item.Connection, item.Packet, item.Size);
             }
             
             if (failed)
@@ -240,19 +242,15 @@ internal sealed class LevelEditorReplication : MonoBehaviour
             
             foreach (var peer in cursors.Where(pair => Time.unscaledTime - pair.Value.Updated > 3f).Select(pair => pair.Key).ToArray())
             {
-                if (cursors[peer].Name != null) 
-                    Destroy(cursors[peer].Name!.gameObject);
-                
-                cursors.Remove(peer);
+                RemoveCursor(peer);
             }
             
             if (MultiplayerSession.IsHosting)
             {
-                var peers = new HashSet<ushort>(MultiplayerSession.PeerIds());
-                var allowed = document.AllowedEditors.Where(peers.Contains).ToArray();
-                if (!allowed.SequenceEqual(document.AllowedEditors))
-                    SetAllowedEditors(allowed);
-                foreach (var peer in processed.Keys.Where(peer => !peers.Contains(peer)).ToArray())
+                var connections = new HashSet<PeerState?>(MultiplayerSession.PeerIds().Select(MultiplayerSession.GetPeer));
+                if (document.AllowedEditors.Any(peer => !HasEditAccess(peer)))
+                    PublishEditorAccess();
+                foreach (var peer in processed.Keys.Where(peer => !connections.Contains(peer)).ToArray())
                     processed.Remove(peer);
             }
             
@@ -298,6 +296,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         cursors.Clear();
         cursorPaws.Clear();
         processed.Clear();
+        allowedPeers.Clear();
         lastSnapshot.Clear();
         buffered.Clear();
         document = new EditorDocument();
@@ -434,7 +433,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         MultiplayerSession.Send(new EditorCommitPacket(epoch, document.Session, revision, edit.Request, author, document.AllowedEditors, document.Checksum(), edit.Environment, changes));
     }
 
-    private void Receive(ushort peer, IGamePacket packet, int size)
+    private void Receive(ushort peer, PeerState connection, IGamePacket packet, int size)
     {
         if (failed && packet is not EditorClosePacket && packet is not EditorCloseReadyPacket)
             return;
@@ -449,7 +448,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
                 SendSnapshot(peer, 0);
                 break;
             case EditorEditPacket edit when MultiplayerSession.IsHosting && edit.Epoch == epoch:
-                ReceiveEdit(peer, edit);
+                ReceiveEdit(peer, connection, edit);
                 break;
             case EditorSnapshotPacket snapshot when !MultiplayerSession.IsHosting && snapshot.Epoch == epoch:
                 ReceiveSnapshot(snapshot);
@@ -473,36 +472,43 @@ internal sealed class LevelEditorReplication : MonoBehaviour
             return;
         
         var id = MultiplayerSession.IsHosting ? peer : cursor.Peer;
-        if (id == MultiplayerSession.LocalPeerId)
-            return;
-        
-        if (cursors.TryGetValue(id, out var old) && unchecked((int)(cursor.Sequence - old.Sequence)) <= 0) 
-            return;
-        
+        if (id == MultiplayerSession.LocalPeerId || !MultiplayerSession.TryGetPeerSession(id, out var connection, out var session) ||
+            !MultiplayerSession.IsHosting && cursor.SessionSequence != session) return;
+
+        if (cursors.TryGetValue(id, out var old))
+        {
+            if (!old.Accepts(connection, cursor.Sequence)) return;
+            if (!ReferenceEquals(old.Connection, connection))
+            {
+                RemoveCursor(id);
+                old = null;
+            }
+        }
+
         var now = Time.unscaledTime;
-        cursors[id] = new Cursor(old?.PositionAt(now) ?? cursor.Position, cursor.Position, cursor.Sequence, now,
+        cursors[id] = new Cursor(connection, old?.PositionAt(now) ?? cursor.Position, cursor.Position, cursor.Sequence, now,
             old == null ? CursorSyncInterval : Mathf.Clamp(now - old.Updated, CursorSyncInterval, CursorSyncInterval * 2f),
             cursor.CharacterPrefabId, cursor.LeftMouseDown) { Name = old?.Name };
         if (MultiplayerSession.IsHosting)
-            MultiplayerSession.Send(new EditorCursorPacket(peer, cursor.Sequence, cursor.Position, cursor.CharacterPrefabId, cursor.LeftMouseDown));
+            MultiplayerSession.Send(new EditorCursorPacket(peer, cursor.Sequence, cursor.Position, cursor.CharacterPrefabId, cursor.LeftMouseDown, session));
     }
 
-    private void ReceiveEdit(ushort peer, EditorEditPacket edit)
+    private void ReceiveEdit(ushort peer, PeerState connection, EditorEditPacket edit)
     {
         if (edit.Session != document.Session || !ready || failed)
             return;
         
         CommitLocal();
         
-        if (processed.TryGetValue(peer, out var previous) && edit.Request <= previous)
+        if (processed.TryGetValue(connection, out var previous) && edit.Request <= previous)
         {
             SendSnapshot(peer, edit.Request);
             return;
         }
         
-        processed[peer] = edit.Request;
+        processed[connection] = edit.Request;
         
-        if (!document.CanApply(peer, edit) || !ValidateParts(edit.Changes))
+        if (!allowedPeers.TryGetValue(peer, out var access) || !ReferenceEquals(access, connection) || !ReferenceEquals(connection, MultiplayerSession.GetPeer(peer)) || !document.CanApply(peer, edit) || !ValidateParts(edit.Changes))
         {
             SendSnapshot(peer, edit.Request);
             return;
@@ -820,15 +826,18 @@ internal sealed class LevelEditorReplication : MonoBehaviour
 
     private void SendSnapshot(ushort peer, int request)
     {
-        if (MultiplayerSession.HasPendingReliablePacket(peer, PacketType.EditorSnapshot)) 
-            return;
-        
-        if (request == 0 && lastSnapshot.TryGetValue(peer, out var time) && Time.unscaledTime - time < 1f)
-            return;
-        
-        if (MultiplayerSession.Send(document.Snapshot(epoch, request), peer))
-            lastSnapshot[peer] = Time.unscaledTime;
+        if (!MultiplayerSession.TryGetPeerSession(peer, out var connection, out var session) ||
+            MultiplayerSession.HasPendingReliablePacket(peer, PacketType.EditorSnapshot)) return;
+
+        var now = Time.unscaledTime;
+        if (request == 0 && IsSnapshotRateLimited(peer, connection, now)) return;
+
+        if (MultiplayerSession.Send(document.Snapshot(epoch, request), peer, targetSession: session))
+            lastSnapshot[peer] = (connection, now);
     }
+
+    private bool IsSnapshotRateLimited(ushort peer, PeerState connection, float now) =>
+        lastSnapshot.TryGetValue(peer, out var last) && ReferenceEquals(last.Connection, connection) && now - last.SentAt < 1f;
 
     private void FlushInspector()
     {
@@ -1161,17 +1170,44 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         if (!MultiplayerSession.IsHosting || !ready || failed || closing || leaving || lockCaption == null)
             return;
 
-        permissionsUi ??= new EditorPermissionsUi(lockCaption, SetAllowedEditors);
+        permissionsUi ??= new EditorPermissionsUi(lockCaption, SetEditorAccess, SetAllEditorAccess);
         permissionsUi.Open(document.AllowedEditors);
     }
 
-    private void SetAllowedEditors(ushort[] peers)
+    private bool HasEditAccess(ushort peerId) =>
+        allowedPeers.TryGetValue(peerId, out var allowed) && ReferenceEquals(allowed, MultiplayerSession.GetPeer(peerId));
+
+    private void SetEditorAccess(ushort peerId, PeerState connection, bool enabled)
+    {
+        if (!MultiplayerSession.IsHosting || !ready || failed || closing || leaving) return;
+        if (TrySetEditorAccess(peerId, connection, enabled)) PublishEditorAccess();
+    }
+
+    private bool TrySetEditorAccess(ushort peerId, PeerState connection, bool enabled)
+    {
+        if (!ReferenceEquals(connection, MultiplayerSession.GetPeer(peerId))) return false;
+        if (enabled) allowedPeers[peerId] = connection;
+        else allowedPeers.Remove(peerId);
+        return true;
+    }
+
+    private void SetAllEditorAccess(bool enabled)
     {
         if (!MultiplayerSession.IsHosting || !ready || failed || closing || leaving)
             return;
 
-        var connected = MultiplayerSession.PeerIds();
-        var allowed = peers.Where(peer => peer != 0 && connected.Contains(peer)).Distinct().OrderBy(peer => peer).ToArray();
+        allowedPeers.Clear();
+        if (enabled)
+            foreach (var peer in MultiplayerSession.PeerIds())
+                if (MultiplayerSession.GetPeer(peer) is { } connection) allowedPeers.Add(peer, connection);
+        PublishEditorAccess();
+    }
+
+    private void PublishEditorAccess()
+    {
+        foreach (var peer in allowedPeers.Keys.Where(peer => !HasEditAccess(peer)).ToArray())
+            allowedPeers.Remove(peer);
+        var allowed = allowedPeers.Keys.OrderBy(peer => peer).ToArray();
         if (allowed.SequenceEqual(document.AllowedEditors))
             return;
 
@@ -1348,8 +1384,25 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         if (instance == this) instance = null;
     }
 
+    internal static void ForgetPeer(ushort peerId, PeerState connection)
+    {
+        if (instance == null) return;
+        if (instance.cursors.TryGetValue(peerId, out var cursor) && ReferenceEquals(cursor.Connection, connection))
+            instance.RemoveCursor(peerId);
+        if (instance.lastSnapshot.TryGetValue(peerId, out var snapshot) && ReferenceEquals(snapshot.Connection, connection))
+            instance.lastSnapshot.Remove(peerId);
+    }
+
+    private void RemoveCursor(ushort peerId)
+    {
+        var cursor = cursors[peerId];
+        if (cursor.Name != null) Destroy(cursor.Name.gameObject);
+        cursors.Remove(peerId);
+    }
+
     private sealed class Cursor
     {
+        internal readonly PeerState Connection;
         internal TMP_Text? Name;
         private readonly Vector2 from;
         private readonly Vector2 target;
@@ -1359,8 +1412,9 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         internal readonly uint Sequence;
         internal readonly float Updated;
         
-        internal Cursor(Vector2 from, Vector2 target, uint sequence, float updated, float duration, ulong characterPrefabId, bool leftMouseDown)
+        internal Cursor(PeerState connection, Vector2 from, Vector2 target, uint sequence, float updated, float duration, ulong characterPrefabId, bool leftMouseDown)
         {
+            Connection = connection;
             this.from = from;
             this.target = target;
             this.duration = duration;
@@ -1369,6 +1423,9 @@ internal sealed class LevelEditorReplication : MonoBehaviour
             CharacterPrefabId = characterPrefabId;
             LeftMouseDown = leftMouseDown;
         }
+
+        internal bool Accepts(PeerState connection, uint sequence) =>
+            !ReferenceEquals(Connection, connection) || unchecked((int)(sequence - Sequence)) > 0;
 
         internal Vector2 PositionAt(float time) => Vector2.Lerp(from, target, (time - Updated) / duration);
     }

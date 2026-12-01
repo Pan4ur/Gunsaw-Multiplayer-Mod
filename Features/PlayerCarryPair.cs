@@ -3,6 +3,7 @@ using UnityEngine;
 internal sealed class PlayerCarryPair
 {
     internal readonly ushort carrierId, targetId;
+    private readonly PeerState? carrierPeer, targetPeer;
     internal bool carrying;
     private bool pendingStart;
     private float pendingStartUntil;
@@ -36,6 +37,7 @@ internal sealed class PlayerCarryPair
     internal bool IsLocalCarrier => carrying && carrierId == MultiplayerSession.LocalPeerId;
     internal bool IsCarriedPeer(ushort peerId) => carrying && targetId == peerId;
     internal bool IsLocalTarget => IsCarriedPeer(MultiplayerSession.LocalPeerId);
+    internal bool HasCurrentPeers => IsCurrentPeer(carrierId, carrierPeer) && IsCurrentPeer(targetId, targetPeer);
     internal bool IsCarriedTarget(BodyScript body) => carrying && body != null && body == BodyForPeer(targetId);
     internal bool MustLockRemoteCarryPose(BodyScript body) =>
         carrying && body != null && body == BodyForPeer(targetId) &&
@@ -46,6 +48,8 @@ internal sealed class PlayerCarryPair
     {
         carrierId = carrier;
         targetId = target;
+        carrierPeer = MultiplayerSession.GetPeer(carrier);
+        targetPeer = MultiplayerSession.GetPeer(target);
         carrying = true;
         pendingStart = pending;
         pendingStartUntil = Time.unscaledTime + 2.5f;
@@ -235,8 +239,14 @@ internal sealed class PlayerCarryPair
 
     private BodyScript BodyForPeer(ushort peerId)
     {
-        return peerId == MultiplayerSession.LocalPeerId ? PlayerScript.player?.bodyScript : NetworkAvatarManager.RemoteBodyForPeer(peerId);
+        if (peerId == MultiplayerSession.LocalPeerId) return PlayerScript.player?.bodyScript;
+        var connection = peerId == carrierId ? carrierPeer : targetPeer;
+        return IsCurrentPeer(peerId, connection) && NetworkAvatarManager.replicas.TryGetValue(peerId, out var replica) &&
+            replica != null && ReferenceEquals(connection, replica.remotePeer) ? replica.remoteBody : null;
     }
+
+    private static bool IsCurrentPeer(ushort peerId, PeerState? connection) =>
+        peerId == MultiplayerSession.LocalPeerId || connection != null && ReferenceEquals(connection, MultiplayerSession.GetPeer(peerId));
 
     private void ApplyTargetPhysics(BodyScript target, bool localOwner)
     {

@@ -4,7 +4,7 @@ internal sealed class PacketSendQueue
     private readonly object sync = new();
     private readonly LinkedList<OutboundPacket> priority = new();
     private readonly LinkedList<OutboundPacket> normal = new();
-    private readonly Dictionary<(ushort, PacketType), StateGroup> states = new();
+    private readonly Dictionary<(ushort, int, PacketType), StateGroup> states = new();
     private readonly Queue<LinkedListNode<OutboundPacket>> recycled = new();
     private readonly Stack<StateGroup> recycledGroups = new();
 
@@ -19,7 +19,7 @@ internal sealed class PacketSendQueue
             StateGroup group = null;
             if (packet.Policy.Replaceable && !packet.Reliable)
             {
-                var key = (packet.TargetId, packet.Type);
+                var key = (packet.TargetId, packet.TargetSession, packet.Type);
                 if (!states.TryGetValue(key, out group))
                 {
                     group = recycledGroups.Count > 0 ? recycledGroups.Pop() : new StateGroup();
@@ -44,7 +44,7 @@ internal sealed class PacketSendQueue
                             throw new InvalidDataException("Invalid pending world snapshot.");
                             
                         var merged = WorldSnapshotPacket.Merge(pending.Payload, incoming.Payload);
-                        packet = new OutboundPacket(packet.Type, packet.Policy, packet.TargetId, PacketCodec.Encode(merged), packet.Priority, packet.Reliable, packet.SequenceId, packet.StateGeneration, packet.StateSlot);
+                        packet = new OutboundPacket(packet.Type, packet.Policy, packet.TargetId, PacketCodec.Encode(merged), packet.Priority, packet.Reliable, packet.SequenceId, packet.StateGeneration, packet.StateSlot, packet.TargetSession);
                     }
                     var destination = packet.Priority ? priority : normal;
                     if (previous.List != destination)
@@ -58,7 +58,7 @@ internal sealed class PacketSendQueue
             }
             if (priority.Count + normal.Count >= Capacity)
             {
-                if (group != null && group.Slots.Count == 0) ReleaseGroup((packet.TargetId, packet.Type), group);
+                if (group != null && group.Slots.Count == 0) ReleaseGroup((packet.TargetId, packet.TargetSession, packet.Type), group);
                 return false;
             }
             var queue = packet.Priority ? priority : normal;
@@ -103,7 +103,7 @@ internal sealed class PacketSendQueue
         Recycle(first);
         if (packet.Policy.Replaceable && !packet.Reliable)
         {
-            var key = (packet.TargetId, packet.Type);
+            var key = (packet.TargetId, packet.TargetSession, packet.Type);
             var group = states[key];
             group.Slots.Remove(packet.StateSlot);
             if (group.Slots.Count == 0) ReleaseGroup(key, group);
@@ -117,7 +117,7 @@ internal sealed class PacketSendQueue
         {
             RemovePeer(priority, peerId);
             RemovePeer(normal, peerId);
-            var keys = new List<(ushort, PacketType)>();
+            var keys = new List<(ushort, int, PacketType)>();
             foreach (var key in states.Keys)
                 if (key.Item1 == peerId) keys.Add(key);
             foreach (var key in keys) ReleaseGroup(key, states[key]);
@@ -151,7 +151,7 @@ internal sealed class PacketSendQueue
         }
     }
 
-    private void ReleaseGroup((ushort, PacketType) key, StateGroup group)
+    private void ReleaseGroup((ushort, int, PacketType) key, StateGroup group)
     {
         states.Remove(key);
         group.Slots.Clear();

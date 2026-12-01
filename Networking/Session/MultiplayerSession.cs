@@ -45,18 +45,25 @@ internal static partial class MultiplayerSession
     private static readonly Queue<ushort> disconnectedPeers = new Queue<ushort>();
     private static int peerListRevision;
     private static readonly HashSet<ushort> blockedPeers = new HashSet<ushort>();
+    private static readonly HashSet<ushort> timedOutPeers = new();
+    private static readonly Dictionary<ushort, int> peerHelloSequences = new();
+    private static readonly HashSet<ushort> reusedPeers = new();
+    private static readonly HashSet<long> knownHellos = new();
+    private static readonly Queue<long> knownHelloOrder = new();
+    private static int localHelloSequence;
+    private static readonly Dictionary<(ushort PeerId, int Session), HeadlampPacket> pendingHeadlamps = new();
     private static readonly Queue<PeerIdentity> identities = new Queue<PeerIdentity>();
     private static readonly Dictionary<ushort, PlayerSnapshotPacket> snapshots = new Dictionary<ushort, PlayerSnapshotPacket>();
     private static readonly Dictionary<ushort, PlayerStatePacket> playerStates = new Dictionary<ushort, PlayerStatePacket>();
     private static readonly Dictionary<ushort, PlayerSpecialLinesPacket> playerSpecialLines = new Dictionary<ushort, PlayerSpecialLinesPacket>();
-    private static readonly Queue<PeerPayload> worldSnapshots = new Queue<PeerPayload>();
+    private static readonly Queue<PeerPacket<byte[]>> worldSnapshots = new Queue<PeerPacket<byte[]>>();
     private static readonly Queue<PeerPacket<WorldEnvironmentPacket>> worldEnvironments = new Queue<PeerPacket<WorldEnvironmentPacket>>();
     private static readonly Queue<PeerPacket<DoorStatePacket>> doorStates = new();
     private static readonly Queue<PeerPacket<WorldFirePacket>> worldFires = new Queue<PeerPacket<WorldFirePacket>>();
     private static readonly Queue<PeerPacket<WorldExplosionPacket>> worldExplosions = new Queue<PeerPacket<WorldExplosionPacket>>();
     private static readonly Queue<PeerPacket<WorldInputPacket>> worldInputs = new Queue<PeerPacket<WorldInputPacket>>();
     private static readonly Queue<PeerPacket<WorldDamagePacket>> worldDamage = new Queue<PeerPacket<WorldDamagePacket>>();
-    private static readonly Queue<PeerPayload> npcSnapshots = new Queue<PeerPayload>();
+    private static readonly Queue<PeerPacket<byte[]>> npcSnapshots = new Queue<PeerPacket<byte[]>>();
     private static readonly Queue<PeerPacket<NpcDamagePacket>> npcDamage = new Queue<PeerPacket<NpcDamagePacket>>();
     private static readonly Queue<PeerPacket<DuneEatPacket>> duneEats = new();
     private static readonly Queue<PeerPacket<NpcSpeechPacket>> npcSpeech = new Queue<PeerPacket<NpcSpeechPacket>>();
@@ -78,8 +85,8 @@ internal static partial class MultiplayerSession
     private static readonly Queue<PeerPacket<NpcImpulsePacket>> npcImpulses = new Queue<PeerPacket<NpcImpulsePacket>>();
     private static readonly Queue<PeerPacket<MissionFinishedPacket>> missionFinished = new Queue<PeerPacket<MissionFinishedPacket>>();
     private static readonly Queue<PeerPacket<PlayerPerformancePacket>> playerPerformance = new Queue<PeerPacket<PlayerPerformancePacket>>();
-    private static readonly Queue<PeerPacket<PlayerKillPacket>> playerKills = new Queue<PeerPacket<PlayerKillPacket>>();
-    private static readonly Queue<PeerPacket<PlayerCarryPacket>> playerCarries = new Queue<PeerPacket<PlayerCarryPacket>>();
+    private static readonly Queue<PeerPacket<(PlayerKillPacket Packet, PeerState? Killer)>> playerKills = new();
+    private static readonly Queue<PeerPacket<(PlayerCarryPacket Packet, PeerState? Carrier, PeerState? Target, long ExpiresAt)>> playerCarries = new();
     private static readonly Queue<PeerPacket<HostFpsPacket>> hostFpsPackets = new Queue<PeerPacket<HostFpsPacket>>();
     private static readonly Queue<ChatMessage> chatMessages = new Queue<ChatMessage>();
     private static readonly Queue<PeerPacket<CustomLevelSuggestionPacket>> customLevelSuggestions = new Queue<PeerPacket<CustomLevelSuggestionPacket>>();
@@ -180,7 +187,7 @@ internal static partial class MultiplayerSession
         try
         {
             CloseSocket();
-            ResetNetworkStats();
+            ResetNetworkStats(1 + (Guid.NewGuid().GetHashCode() & 0x3fffffff));
             lock (statusLock)
             {
                 peers.Clear();
@@ -514,6 +521,7 @@ internal static partial class MultiplayerSession
     }
     public static string LocalPlayerName { get { lock (statusLock) return localPlayerName; } }
     public static ushort LocalPeerId { get { lock (statusLock) return localPeerId; } }
+    internal static int LocalSessionSequence => Volatile.Read(ref localHelloSequence);
     public static ushort HostPeerId { get { lock (statusLock) return hostPeerId; } }
     public static int MaxPlayers { get { lock (statusLock) return maxPlayers; } }
     public static int PlayerCount { get { lock (statusLock) return 1 + peers.Count; } }
@@ -648,13 +656,27 @@ internal static partial class MultiplayerSession
         }
     }
 
-    internal static void KickPeer(ushort peerId, string message)
+    internal static PeerState[] PeerConnections()
+    {
+        lock (statusLock) return peers.All.ToArray();
+    }
+
+    internal static void CompletePeerRemoval(ushort peerId)
+    {
+        lock (statusLock) blockedPeers.Remove(peerId);
+    }
+
+    internal static void KickPeer(ushort peerId, string message, PeerState? bannedPeer = null)
     {
         if (!isHost || peerId == 0 || peerId == localPeerId) return;
-        lock (statusLock) blockedPeers.Add(peerId);
-        Send(DisconnectPacket.PeerLeft(peerId));
-        DropPeer(peerId, false, message);
-        Send(DisconnectPacket.ClientClosed(), peerId);
+        lock (statusLock)
+        {
+            if (!peers.TryGet(peerId, out var current) || bannedPeer != null && !ReferenceEquals(current, bannedPeer)) return;
+            var sequence = PeerHelloSequence(peerId);
+            Send(DisconnectPacket.PeerLeft(peerId, sequence));
+            DropPeer(peerId, false, message, bannedPeer == null);
+            if (bannedPeer == null) Send(DisconnectPacket.ClientClosed(sequence), peerId);
+        }
     }
 
     internal static void UpdateConnection()
@@ -668,16 +690,16 @@ internal static partial class MultiplayerSession
                     timedOut.Add(pair.Key);
         foreach (var peerId in timedOut)
         {
-            if (isHost && peerId != localPeerId) Send(DisconnectPacket.PeerLeft(peerId));
             var hostLeft = !isHost && peerId == hostPeerId;
             DropPeer(peerId, hostLeft,
-                hostLeft ? "Host connection timed out." : PlayerName(peerId) + " timed out.");
+                hostLeft ? "Host connection timed out." : PlayerName(peerId) + " timed out.", timedOutAt: now - PeerTimeoutTicks);
         }
     }
 
     private static void UpdateP2PConnection(long now)
     {
-        if (socket == null || !relayConnected) return;
+        var current = socket;
+        if (current == null || !relayConnected) return;
         if (now >= nextP2PKeepAliveTicks)
         {
             nextP2PKeepAliveTicks = now + P2PKeepAliveTicks;
@@ -700,7 +722,7 @@ internal static partial class MultiplayerSession
             return;
         }
         GunsawMultiplayerPlugin.LogInfo("P2P direct connection timed out.");
-        DropRelay(true, "P2P connection timed out. Try Auto or Relay mode.");
+        DropRelay(current, true, "P2P connection timed out. Try Auto or Relay mode.");
     }
 
     private static void RetryP2PProbes(long now)
@@ -952,6 +974,8 @@ internal static partial class MultiplayerSession
 
     private sealed class P2PPeer
     {
+        internal IPEndPoint CandidateEndpoint;
+        internal int? SessionSequence;
         internal IPEndPoint Endpoint; // main
         internal IPEndPoint LocalEndpoint; // local network
         internal bool Connected;
@@ -961,6 +985,7 @@ internal static partial class MultiplayerSession
     private sealed class ChatMessage
     {
         internal ushort PeerId;
+        internal PeerState Connection;
         internal string Message = "";
         internal bool System;
     }
@@ -971,15 +996,10 @@ internal static partial class MultiplayerSession
         internal string Identity = "";
     }
 
-    private sealed class PeerPayload
-    {
-        internal ushort PeerId;
-        internal byte[] Data = [];
-    }
-
     private sealed class PeerPacket<TPacket>
     {
         internal ushort PeerId;
+        internal PeerState Connection;
         internal TPacket Packet;
     }
 

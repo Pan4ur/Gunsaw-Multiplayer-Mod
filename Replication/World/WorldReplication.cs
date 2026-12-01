@@ -27,7 +27,6 @@ public class WorldReplication : MonoBehaviour
     internal readonly HashSet<Rigidbody2D> clientBoundDroppedWeapons = [];
     private readonly HashSet<Rigidbody2D> networkCrateDebrisBodies = [];
     private readonly Dictionary<CrateScript, float> networkCrateDebrisDamageUntil = new();
-    private readonly HashSet<ushort> environmentSentPeers = [];
     private readonly Dictionary<GameObject, bool> clientHiddenObjects = new();
     private readonly Dictionary<MonoBehaviour, bool> clientControllers = new();
     internal readonly HashSet<Rigidbody2D> initializedBodies = [];
@@ -50,7 +49,7 @@ public class WorldReplication : MonoBehaviour
     internal readonly Dictionary<string, LampState> lamps = [];
     internal readonly Dictionary<Collider2D, string> lampIds = new();
     internal readonly HashSet<string> destroyedLamps = [];
-    private bool worldHistoryRequested;
+    private int? worldHistoryRequestedEpoch;
     internal readonly Dictionary<string, DroneScript> drones = new();
     internal readonly Dictionary<DroneScript, string> droneIds = new();
     internal readonly HashSet<string> destroyedDrones = [];
@@ -280,11 +279,11 @@ public class WorldReplication : MonoBehaviour
             enviroment.UpdateZonePrompt();
             enviroment.UpdateButtonReactivationPrompt();
             MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.WorldZonePrompt, clientZonePromptStarted);
-            if (!worldHistoryRequested)
-            {
-                worldHistoryRequested = true;
-                RequestWorldHistory();
-            }
+            var sceneEpoch = MultiplayerSession.CurrentSceneEpoch;
+            if (worldHistoryRequestedEpoch != sceneEpoch && PlayerScript.player?.bodyScript != null &&
+                SceneLoader.main?.isLoading != true &&
+                MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.WorldHistoryRequest, (uint)sceneEpoch), MultiplayerSession.HostPeerId))
+                worldHistoryRequestedEpoch = sceneEpoch;
             WorldInteractionPacket remoteInteraction;
             while (MultiplayerSession.TryTakeWorldInteraction(out _, out remoteInteraction)) ApplyRemoteWorldInteraction(remoteInteraction);
 
@@ -338,7 +337,7 @@ public class WorldReplication : MonoBehaviour
     {
         var discoveryStarted = MultiplayerPerformance.StartPhase();
         discoveredScene = true;
-        worldHistoryRequested = false;
+        worldHistoryRequestedEpoch = null;
         bodies.RefreshWorldBodies();
         enviroment.RefreshButtons();
         enviroment.RefreshProximityDoors();
@@ -629,7 +628,6 @@ public class WorldReplication : MonoBehaviour
         clientBoundDroppedWeapons.Clear();
         networkCrateDebrisBodies.Clear();
         networkCrateDebrisDamageUntil.Clear();
-        environmentSentPeers.Clear();
         clientCreatedFires.Clear();
         pendingRuntimeFires.Clear();
         nextRuntimeFireId = 0;
@@ -704,15 +702,14 @@ public class WorldReplication : MonoBehaviour
         return packet;
     }
 
-    internal void SendFullEnvironment(ushort peerId)
+    private void SendFullEnvironment(ushort peerId)
     {
-        if (!MultiplayerSession.IsHost || peerId == 0 || !environmentSentPeers.Add(peerId)) 
-            return;
+        if (!MultiplayerSession.TryGetPeerSession(peerId, out _, out var session)) return;
         
         var packet = enviroment.CaptureEnvironment();
         lastCapturedEnvironment = packet;
-        MultiplayerSession.Send(packet, peerId);
-        enviroment.SendFireStates(peerId);
+        if (!MultiplayerSession.Send(packet, peerId, targetSession: session)) return;
+        enviroment.SendFireStates(peerId, session);
     }
 
     internal void DrawReplicationDebugOverlay()
@@ -1187,19 +1184,23 @@ public class WorldReplication : MonoBehaviour
     private void ApplyWorldInteraction(ushort peerId, WorldInteractionPacket packet)
     {
         var type = packet.InteractionType;
+        if (type == InteractionType.WorldHistoryRequest)
+        {
+            if (packet.TargetId != (uint)MultiplayerSession.SnapshotEpoch) return;
+            nextSnapshot = 0f;
+            nextFullWorldSnapshot = 0f;
+            SendFullEnvironment(peerId);
+            SendLampHistory(peerId);
+            StationRuntime.SendHistory(peerId);
+            return;
+        }
+
         var id = ResolveWireId(packet.TargetId);
 
         switch (type)
         {
             case InteractionType.StationUse:
                 StationRuntime.TryUse(packet.TargetId, peerId);
-                return;
-
-            case InteractionType.WorldHistoryRequest:
-                nextSnapshot = 0f;
-                nextFullWorldSnapshot = 0f;
-                SendLampHistory(peerId);
-                StationRuntime.SendHistory(peerId);
                 return;
 
             case InteractionType.ButtonActivate:
@@ -1342,12 +1343,6 @@ public class WorldReplication : MonoBehaviour
         enviroment.ApplyRemoteLampBreak(id, new Vector2(packet.PositionX, packet.PositionY));
     }
 
-    private void RequestWorldHistory()
-    {
-        if (!MultiplayerSession.IsConnected || MultiplayerSession.IsHost) return;
-        MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.WorldHistoryRequest, 0UL), MultiplayerSession.HostPeerId);
-    }
-
     private void SendLampHistory(ushort peerId)
     {
         enviroment.CaptureDestroyedLampIds(destroyedLamps);
@@ -1405,7 +1400,7 @@ public class WorldReplication : MonoBehaviour
         if (isHost) bodies.RefreshWorldBodies();
         enviroment.RefreshLamps();
         discoveredScene = false;
-        worldHistoryRequested = false;
+        worldHistoryRequestedEpoch = null;
         wasConnected = MultiplayerSession.IsConnected;
         wasHost = isHost;
         nextSnapshot = 0f;

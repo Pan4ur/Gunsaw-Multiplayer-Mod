@@ -19,7 +19,7 @@ internal static class PlayerCarrySystem
     internal static bool MustLockRemoteCarryPose(BodyScript body) => pairs.Any(pair => pair.MustLockRemoteCarryPose(body));
 
     private static PlayerCarryPair PairForPeer(ushort peerId) =>
-        pairs.FirstOrDefault(pair => pair.carrying && (pair.carrierId == peerId || pair.targetId == peerId));
+        pairs.FirstOrDefault(pair => pair.carrying && (pair.carrierId == peerId || pair.targetId == peerId) && pair.HasCurrentPeers);
 
     internal static void Tick()
     {
@@ -29,6 +29,13 @@ internal static class PlayerCarrySystem
             foreach (var pair in pairs) pair.Stop(Vector2.zero);
             pairs.Clear();
             return;
+        }
+
+        for (var index = pairs.Count - 1; index >= 0; index--)
+        {
+            var pair = pairs[index];
+            if (pair.carrying && !pair.HasCurrentPeers) pair.Stop(Vector2.zero);
+            if (!pair.carrying) pairs.RemoveAt(index);
         }
 
         while (MultiplayerSession.TryTakePlayerCarry(out var sender, out var packet)) Receive(sender, packet);
@@ -64,7 +71,8 @@ internal static class PlayerCarrySystem
 
     internal static void Receive(ushort sender, PlayerCarryPacket packet)
     {
-        var pair = pairs.FirstOrDefault(value => value.carrying && value.carrierId == packet.CarrierId && value.targetId == packet.TargetId);
+        var pair = PairForPeer(packet.CarrierId);
+        if (pair != null && (pair.carrierId != packet.CarrierId || pair.targetId != packet.TargetId)) pair = null;
         if (MultiplayerSession.IsHost)
         {
             if (packet.Carrying)
@@ -123,8 +131,12 @@ internal static class PlayerCarrySystem
         }
     }
 
-    private static BodyScript BodyForPeer(ushort peerId) => peerId == MultiplayerSession.LocalPeerId
-        ? PlayerScript.player?.bodyScript : NetworkAvatarManager.RemoteBodyForPeer(peerId);
+    private static BodyScript BodyForPeer(ushort peerId)
+    {
+        if (peerId == MultiplayerSession.LocalPeerId) return PlayerScript.player?.bodyScript;
+        return NetworkAvatarManager.replicas.TryGetValue(peerId, out var replica) && replica != null &&
+            ReferenceEquals(replica.remotePeer, MultiplayerSession.GetPeer(peerId)) ? replica.remoteBody : null;
+    }
 
     internal static void FixedTick()
     {

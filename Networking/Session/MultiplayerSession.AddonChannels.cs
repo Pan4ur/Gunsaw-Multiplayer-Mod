@@ -125,7 +125,8 @@ internal static partial class MultiplayerSession
                 return;
             }
 
-            if (addonInbox.Count >= MaxPendingAddonMessages || !peers.TryGet(sender, out var senderPeer))
+            if (addonInbox.Count >= MaxPendingAddonMessages ||
+                (!peers.Contains(sender) && (!timedOutPeers.Contains(sender) || !peerHelloSequences.ContainsKey(sender))))
                 return;
             
             var channelGuid = reader.ReadBinaryString();
@@ -136,7 +137,9 @@ internal static partial class MultiplayerSession
             if (addonPeers.TryGetValue(sender, out var senderAddonPeer) && senderAddonPeer.Versions != null && !Compatible(senderAddonPeer, channel))
                 return;
             
-            addonInbox.Enqueue((sender, senderPeer, channel, reader.ReadRemainingBytes(), DateTime.UtcNow.Ticks));
+            var senderPeer = TouchPeerLocked(sender, null);
+            if (senderPeer != null)
+                addonInbox.Enqueue((sender, senderPeer, channel, reader.ReadRemainingBytes(), DateTime.UtcNow.Ticks));
         }
     }
 

@@ -6,7 +6,7 @@ internal sealed class FragmentReassembler
     private const long MaxBufferedBytes = 64 * 1024 * 1024;
     private readonly long transferLifetime;
     private readonly object sync = new();
-    private readonly Dictionary<long, Transfer> transfers = new();
+    private readonly Dictionary<(ushort SenderId, int SessionSequence, int MessageId), Transfer> transfers = new();
     private long bufferedBytes;
 
     internal FragmentReassembler(int lifetimeSeconds = 5)
@@ -14,7 +14,7 @@ internal sealed class FragmentReassembler
         transferLifetime = Stopwatch.Frequency * lifetimeSeconds;
     }
 
-    internal bool TryAccept(byte[] datagram, int metadataOffset, ushort senderId, long now, out ArraySegment<byte> packet)
+    internal bool TryAccept(byte[] datagram, int metadataOffset, ushort senderId, int sessionSequence, long now, out ArraySegment<byte> packet)
     {
         packet = default;
         if (senderId == 0 || datagram == null || metadataOffset < 0 || metadataOffset > datagram.Length - UdpDatagram.FragmentHeaderSize)
@@ -38,7 +38,7 @@ internal sealed class FragmentReassembler
                 return true;
             }
 
-            var key = ((long)senderId << 32) | (uint)messageId;
+            var key = (senderId, sessionSequence, messageId);
             if (transfers.TryGetValue(key, out var transfer))
             {
                 if (transfer.Data.Length != totalLength || transfer.Received.Length != count) return false;
@@ -78,13 +78,20 @@ internal sealed class FragmentReassembler
         }
     }
 
+    internal void RemovePeer(ushort peerId)
+    {
+        lock (sync)
+            foreach (var key in transfers.Keys.Where(key => key.SenderId == peerId).ToArray())
+                Remove(key);
+    }
+
     private void RemoveExpired(long now)
     {
-        List<long> expired = null;
+        List<(ushort SenderId, int SessionSequence, int MessageId)> expired = null;
         foreach (var pair in transfers)
             if (now - pair.Value.Updated >= transferLifetime)
             {
-                if (expired == null) expired = new List<long>();
+                if (expired == null) expired = new List<(ushort SenderId, int SessionSequence, int MessageId)>();
                 expired.Add(pair.Key);
             }
         
@@ -92,7 +99,7 @@ internal sealed class FragmentReassembler
             foreach (var key in expired) Remove(key);
     }
 
-    private void Remove(long key)
+    private void Remove((ushort SenderId, int SessionSequence, int MessageId) key)
     {
         bufferedBytes -= transfers[key].Data.Length;
         transfers.Remove(key);

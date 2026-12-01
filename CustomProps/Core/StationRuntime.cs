@@ -9,7 +9,7 @@ internal abstract class StationRuntime : MonoBehaviour
     private int cooldown;
     private bool oneTimeUse;
     private int useCount;
-    private readonly HashSet<ushort> usedPlayers = new();
+    private readonly Dictionary<ushort, int> usedPlayers = new();
     private float readyAt;
     private float requestedAt = -10f;
     private SpriteRenderer? useIcon;
@@ -21,7 +21,20 @@ internal abstract class StationRuntime : MonoBehaviour
     internal Vector3 PromptPosition => transform.position + Vector3.up * PromptHeight;
 
     protected bool AvailableFor(ushort peerId) =>
-        !MultiplayerSession.PropHuntEnabled && !(oneTimeUse && usedPlayers.Contains(peerId)) && CooldownRemaining <= 0f;
+        !MultiplayerSession.PropHuntEnabled && !(oneTimeUse && HasUsed(peerId)) && CooldownRemaining <= 0f;
+
+    private bool HasUsed(ushort peerId) =>
+        usedPlayers.TryGetValue(peerId, out var usedSession) &&
+        TryGetUserSession(peerId, out var session) && usedSession == session;
+
+    private static bool TryGetUserSession(ushort peerId, out int session)
+    {
+        if (peerId != MultiplayerSession.LocalPeerId)
+            return MultiplayerSession.TryGetPeerSession(peerId, out _, out session);
+
+        session = MultiplayerSession.LocalSessionSequence;
+        return true;
+    }
 
     internal string CooldownText
     {
@@ -115,16 +128,16 @@ internal abstract class StationRuntime : MonoBehaviour
 
         station.useCount = packet.PreviousAmmo;
        
-        if (packet.Manual || packet.WeaponSlot != 0)
-            station.usedPlayers.Add((ushort)packet.WeaponSlot);
+        var peerId = (ushort)packet.WeaponSlot;
+        var local = peerId == MultiplayerSession.LocalPeerId;
+        if (station.oneTimeUse && (packet.Manual || peerId != 0) && (local || MultiplayerSession.IsHosting) &&
+            TryGetUserSession(peerId, out var session))
+            station.usedPlayers[peerId] = session;
        
         station.readyAt = Time.unscaledTime + packet.Damage;
 
         if (packet.Manual)
-        {
-            var peerId = (ushort) packet.WeaponSlot;
-            station.OnUsed(BodyFor(peerId), peerId == MultiplayerSession.LocalPeerId);
-        }
+            station.OnUsed(BodyFor(peerId), local);
     }
 
     protected abstract void OnUsed(BodyScript? body, bool local);
@@ -136,7 +149,7 @@ internal abstract class StationRuntime : MonoBehaviour
     {
         foreach (var station in stations.Values)
             if (station != null && station.useCount > 0)
-                MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.StationUsed, station.id, weaponSlot: station.usedPlayers.Contains(peerId) ? peerId : 0, previousAmmo: station.useCount, damage: station.CooldownRemaining), peerId);
+                MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.StationUsed, station.id, weaponSlot: station.HasUsed(peerId) ? peerId : 0, previousAmmo: station.useCount, damage: station.CooldownRemaining), peerId);
     }
 
     protected virtual void OnDestroy()
