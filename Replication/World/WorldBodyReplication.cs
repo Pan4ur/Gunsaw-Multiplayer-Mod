@@ -244,6 +244,12 @@ public class WorldBodyReplication
             WorldReplication.Instance.nextContactStateAt.Clear();
         }
         var now = Time.unscaledTime;
+        if (localBody.isClimbing && localBody.TryGetComponent<FixedJoint2D>(out var climbJoint) && climbJoint.isActiveAndEnabled)
+        {
+            var prop = climbJoint.connectedBody;
+            if (prop != null && prop is { bodyType: RigidbodyType2D.Dynamic, simulated: true } && ids.ContainsKey(prop) && IsInteractivePropBody(prop))
+                QueueContactBodyState(prop, now);
+        }
         foreach (var localRigidbody in localContactBodies)
         {
             if (localRigidbody == null || !localRigidbody.simulated) continue;
