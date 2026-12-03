@@ -63,8 +63,9 @@ internal readonly struct PlayerDamagePacket : IGamePacket
 
     internal static PlayerDamagePacket Damage(float amount, bool critical, bool hasPlayerSource = false,
         ushort sourcePeerId = 0,
-        string sourceName = "", string sourceWeapon = "")
-        => new (amount, critical, PlayerDamageEffect.Damage, hasPlayerSource, sourcePeerId, sourceName: sourceName, sourceWeapon: sourceWeapon);
+        string sourceName = "", string sourceWeapon = "", short limbIndex = -1)
+        => new (amount, critical, PlayerDamageEffect.Damage, hasPlayerSource, sourcePeerId,
+            limbIndex: limbIndex, sourceName: sourceName, sourceWeapon: sourceWeapon);
 
     internal static PlayerDamagePacket Wound(
         short limbIndex,
@@ -119,6 +120,9 @@ internal readonly struct PlayerDamagePacket : IGamePacket
         writer.WriteBinaryString(SourceWeapon);
         switch (Effect)
         {
+            case PlayerDamageEffect.Damage when LimbIndex >= 0:
+                writer.WriteInt16(LimbIndex);
+                break;
             case PlayerDamageEffect.Wound:
                 writer.WriteInt16(LimbIndex);
                 writer.WriteSingle(LocalPointX);
@@ -150,7 +154,8 @@ internal readonly struct PlayerDamagePacket : IGamePacket
         switch (effect)
         {
             case PlayerDamageEffect.Damage:
-                return Damage(amount, critical, hasPlayerSource, sourcePeerId, sourceName, sourceWeapon);
+                return Damage(amount, critical, hasPlayerSource, sourcePeerId, sourceName, sourceWeapon,
+                    reader.Remaining == sizeof(short) ? reader.ReadInt16() : (short)-1);
             case PlayerDamageEffect.Wound:
             {
                 var limbIndex = reader.ReadInt16();

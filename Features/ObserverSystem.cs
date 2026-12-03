@@ -7,6 +7,10 @@ internal static class ObserverSystem
     private static bool applyingActivation;
     private static bool suppressObserverError;
     private static bool observerActive;
+    private static PlayerScript? scriptedPlayer;
+    private static BodyScript? scriptedBody;
+    private static Vector3 scriptedOrigin;
+    private static Quaternion scriptedRotation;
     private static bool suppressStatesUntilActivation;
     private static readonly object stateLock = new();
     private static ObserverStatePacket latestState;
@@ -14,10 +18,44 @@ internal static class ObserverSystem
 
     internal static bool AllowActivation()
     {
+        if (MultiplayerSession.IsActive && !applyingActivation && !MultiplayerSession.AllowObserver) return false;
+        ClearScriptedState();
         if (!MultiplayerSession.IsActive || applyingActivation) return true;
-        if (!MultiplayerSession.AllowObserver) return false;
         MultiplayerSession.Send(new ObserverEventPacket(), MultiplayerSession.IsHost ? (ushort)0 : MultiplayerSession.HostPeerId);
         return true;
+    }
+
+    internal static bool SetFromMap(BodyScript body, bool active)
+    {
+        var player = PlayerScript.player;
+        if (player == null || player.bodyScript != body || player.observer == null) return false;
+        if (!active)
+        {
+            ClearScriptedState();
+            return !player.observed;
+        }
+        if (!body.isAlive || !MultiplayerSession.AllowObserver) return false;
+        if (player.observed) return scriptedPlayer == player && scriptedBody == body;
+
+        scriptedPlayer = player;
+        scriptedBody = body;
+        scriptedOrigin = player.observer.position;
+        scriptedRotation = player.observer.rotation;
+        player.observer.position = body.transform.position + Vector3.up * 20f;
+        player.observed = true;
+        return true;
+    }
+
+    internal static bool IsScripted(PlayerScript player) => scriptedPlayer != null && scriptedPlayer == player;
+
+    internal static void ClearScriptedState()
+    {
+        var player = scriptedPlayer;
+        scriptedPlayer = null;
+        scriptedBody = null;
+        if (player == null) return;
+        player.observed = false;
+        if (player.observer != null) player.observer.SetPositionAndRotation(scriptedOrigin, scriptedRotation);
     }
 
     internal static void ResetActivationSequence()
@@ -74,6 +112,7 @@ internal static class ObserverSystem
 
     internal static void ResetForLevelChange(bool suppressStates = true)
     {
+        ClearScriptedState();
         Interlocked.Exchange(ref pendingActivation, 0);
         Interlocked.Exchange(ref pendingDeath, 0);
         observerActive = false;
@@ -115,6 +154,20 @@ internal static class ObserverSystem
 
     internal static void UpdateTarget(PlayerScript player)
     {
+        if (IsScripted(player))
+        {
+            if (scriptedBody == null || player.bodyScript != scriptedBody || !scriptedBody.isAlive
+                || player.observer == null || !MultiplayerSession.AllowObserver)
+                ClearScriptedState();
+            else if (Chase(player.observer, scriptedBody.transform.position) < 1f)
+            {
+                var body = scriptedBody;
+                ClearScriptedState();
+                NetworkAvatarManager.RecordEnvironmentalDeathCause(body, PlayerDeathCause.Observer);
+                body.Death();
+            }
+            return;
+        }
         if (!MultiplayerSession.IsActive || player == null || !player.observed || player.observer == null) return;
         if (!MultiplayerSession.IsHost)
         {
@@ -133,10 +186,7 @@ internal static class ObserverSystem
             ? target.transform.position
             : new Vector3(replica.lastAuthoritativePosition.x, replica.lastAuthoritativePosition.y,
                 target.transform.position.z);
-        player.observer.position = Vector3.MoveTowards(player.observer.position, targetPosition, Time.unscaledDeltaTime * 3f);
-        var direction = (Vector2)targetPosition - (Vector2)player.observer.position;
-        if (direction.sqrMagnitude > 0.0001f)
-            player.observer.eulerAngles = new Vector3(0f, 0f, Mathf.Atan2(direction.x, -direction.y) * Mathf.Rad2Deg - 90f);
+        var distanceSquared = Chase(player.observer, targetPosition);
     
         var state = new ObserverStatePacket(player.observer.position.x, player.observer.position.y,
             player.observer.eulerAngles.z, true);
@@ -147,7 +197,7 @@ internal static class ObserverSystem
         }
         MultiplayerSession.Send(state);
       
-        if (!MultiplayerSession.IsHost || direction.sqrMagnitude >= 1f) return;
+        if (!MultiplayerSession.IsHost || distanceSquared >= 1f) return;
         
         if (target == PlayerScript.player.bodyScript && target.isAlive)
         {
@@ -160,9 +210,19 @@ internal static class ObserverSystem
         if (replica != null) MultiplayerSession.Send(new ObserverKillPacket(), replica.remotePeerId);
     }
 
+    private static float Chase(Transform observer, Vector3 position)
+    {
+        observer.position = Vector3.MoveTowards(observer.position, position, Time.unscaledDeltaTime * 3f);
+        var direction = (Vector2)position - (Vector2)observer.position;
+        if (direction.sqrMagnitude > 0.0001f)
+            observer.eulerAngles = new Vector3(0f, 0f, Mathf.Atan2(direction.x, -direction.y) * Mathf.Rad2Deg - 90f);
+        return direction.sqrMagnitude;
+    }
+
     internal static bool AllowQuit()
     {
-        if (!MultiplayerSession.IsActive || PlayerScript.player == null || !PlayerScript.player.observed) return true;
+        if (!MultiplayerSession.IsActive || PlayerScript.player == null || !PlayerScript.player.observed
+            || IsScripted(PlayerScript.player)) return true;
         return false;
     }
 

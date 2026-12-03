@@ -7,12 +7,14 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
-internal sealed class CustomPropEditorController : MonoBehaviour
+internal sealed partial class CustomPropEditorController : MonoBehaviour
 {
     private const string RootPath = "MP/CustomProp";
     private static readonly FieldInfo loadStringField = AccessTools.Field(typeof(LevelEditor), "loadString");
     private static readonly FieldInfo selectedField = AccessTools.Field(typeof(LevelEditor), "currentlySelected");
     private static readonly List<CustomPropInstance> runtimeInstances = [];
+    internal static readonly Dictionary<Transform, CustomPropInstance> RuntimeProps = new();
+    private static int runtimePropScene = int.MinValue;
     private static string runtimeSourceJson = string.Empty;
 
     private readonly List<CustomPropInstance> instances = [];
@@ -22,10 +24,15 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     private GameObject ghost;
     private ICustomPropDefinition placingDefinition;
     private CustomPropMarker shownMarker;
+    private ScrollRect advancedLogicPalette;
     private bool listenersInstalled;
     private bool nativeInspectorCaptured;
     private readonly List<NativeInputState> nativeInputs = [];
     private readonly List<NativeLabelState> nativeLabels = [];
+    private TMP_Text[]? logicInspectorLabels;
+    private CustomPropField[]? logicInspectorFields;
+    private RectTransform? logicHelpButton;
+    private RectTransform? propDetailsButton;
     private LevelPartGame editingLamp;
     private LevelPartGame editingLampAngle;
     private LevelPartGame? editingNote;
@@ -67,6 +74,13 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         CustomPropBootstrap.EnsureRegistered();
         LogicTickService.ResetRuntime();
         runtimeInstances.Clear();
+        RuntimeProps.Clear();
+        UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= OnRuntimeSceneUnloaded;
+        if (loader != null)
+        {
+            runtimePropScene = loader.gameObject.scene.handle;
+            UnityEngine.SceneManagement.SceneManager.sceneUnloaded += OnRuntimeSceneUnloaded;
+        }
         var json = SceneLoader.main == null
             ? (loader == null ? string.Empty : loader.levelCode)
             : SceneLoader.main.levelEditString;
@@ -74,6 +88,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         WeaponPropRespawnSystem.Prepare(runtimeSourceJson);
         ToggleableLampSystem.PrepareRuntime(runtimeSourceJson);
         runtimeInstances.AddRange(ReadInstances(runtimeSourceJson));
+        if (loader != null) MapGameRules.Load(loader.gameObject.scene.handle, runtimeInstances);
         var cleaned = RemoveCustomParts(runtimeSourceJson);
         if (SceneLoader.main != null) SceneLoader.main.levelEditString = cleaned;
         if (loader != null) loader.levelCode = cleaned;
@@ -84,6 +99,11 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         foreach (var instance in runtimeInstances)
         {
             if (instance == null) continue;
+            if (instance.UnsupportedConfiguration)
+            {
+                GunsawMultiplayerPlugin.LogInfo($"Unsupported custom prop configuration: {instance.TypeId} ({instance.Uid}).");
+                continue;
+            }
             ICustomPropDefinition definition;
             if (!CustomPropRegistry.TryGet(instance.TypeId, out definition))
             {
@@ -91,10 +111,12 @@ internal sealed class CustomPropEditorController : MonoBehaviour
                 continue;
             }
 
-            var gameObject = new GameObject("Custom Prop: " + definition.DisplayName + " " + instance.Uid);
-            gameObject.tag = "Activateable";
+            var display = string.IsNullOrEmpty(instance.Name) ? definition.DisplayName : instance.Name;
+            var gameObject = new GameObject("Custom Prop: " + display + " " + instance.Uid);
+            if (definition is not AdvancedLogicDefinition) gameObject.tag = "Activateable";
             gameObject.transform.position = instance.Position;
             gameObject.transform.rotation = Quaternion.Euler(0f, 0f, instance.Rotation);
+            if (LogicTickService.CanSimulate) RuntimeProps.Add(gameObject.transform, instance);
             if (definition is ICustomPropAreaDefinition area)
                 area.CreateRuntime(gameObject, instance.Data, instance.Size);
             else
@@ -105,6 +127,16 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             SceneLoader.main.levelEditString = runtimeSourceJson;
     }
 
+    private static void OnRuntimeSceneUnloaded(UnityEngine.SceneManagement.Scene scene)
+    {
+        if (scene.handle != runtimePropScene) return;
+        AdvancedLogicPlayerActions.ResetMap();
+        RuntimeProps.Clear();
+        runtimeInstances.Clear();
+        runtimePropScene = int.MinValue;
+        UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= OnRuntimeSceneUnloaded;
+    }
+
     private void Start()
     {
         if (editor == null) editor = GetComponent<LevelEditor>();
@@ -112,6 +144,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         InstallFieldListeners();
         CaptureNativeInspector();
         CreateButtons();
+        CreatePropInspectorButtons();
     }
 
     private void Load(string json)
@@ -167,18 +200,44 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         catch { return null; }
         if (payload == null || string.IsNullOrEmpty(payload.type)) return null;
         object data = payload.data;
-        if (CustomPropRegistry.TryGet(payload.type, out var definition))
-            data = definition.DeserializeData(payload.data);
+        var unsupported = payload.version is < 0 or > CustomPropPayload.CurrentVersion;
+        if (!unsupported && CustomPropRegistry.TryGet(payload.type, out var definition))
+        {
+            if (definition is AdvancedLogicDefinition)
+            {
+                var advanced = ParseAdvancedConfiguration(payload.data);
+                unsupported = advanced == null;
+                if (!unsupported) data = advanced!;
+            }
+            else data = definition.DeserializeData(payload.data);
+        }
 
         return new CustomPropInstance
         {
             Uid = string.IsNullOrEmpty(payload.uid) ? Guid.NewGuid().ToString("N") : payload.uid,
             TypeId = payload.type,
             Data = data,
+            PayloadVersion = unsupported ? payload.version : CustomPropPayload.CurrentVersion,
+            UnsupportedConfiguration = unsupported,
+            Name = LimitPropText(payload.name, 64).Replace('\r', ' ').Replace('\n', ' '),
+            Note = LimitPropText(payload.note, 512),
             Position = part.pos,
             Rotation = part.rot,
             Size = CustomPropInstance.NormalizeSize(part.size)
         };
+    }
+
+    private static AdvancedLogicData? ParseAdvancedConfiguration(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var data = JsonUtility.FromJson<AdvancedLogicData>(json);
+            if (data == null || data.version is < 0 or > AdvancedLogicData.CurrentVersion) return null;
+            data.version = AdvancedLogicData.CurrentVersion;
+            return data;
+        }
+        catch (ArgumentException) { return null; }
     }
 
     private static string RemoveCustomParts(string json)
@@ -198,17 +257,19 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     private static LevelPart ToPart(CustomPropInstance instance)
     {
         string serializedData;
-        if (CustomPropRegistry.TryGet(instance.TypeId, out var definition))
+        if (!instance.UnsupportedConfiguration && CustomPropRegistry.TryGet(instance.TypeId, out var definition))
             serializedData = definition.SerializeData(instance.Data);
         else
             serializedData = instance.Data as string ?? string.Empty;
 
         var payload = new CustomPropPayload
         {
-            version = 1,
+            version = instance.PayloadVersion,
             uid = instance.Uid,
             type = instance.TypeId,
-            data = serializedData
+            data = serializedData,
+            name = instance.Name,
+            note = instance.Note
         };
 
         var part = new LevelPart(instance.Position, instance.Rotation, RootPath)
@@ -235,6 +296,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     private CustomPropMarker CreateMarker(CustomPropInstance instance)
     {
         CustomPropRegistry.TryGet(instance.TypeId, out var definition);
+        if (instance.UnsupportedConfiguration) definition = null;
 
         var go = new GameObject(definition == null ? "Unknown Custom Prop" : definition.DisplayName);
         go.transform.SetParent(editor == null ? null : editor.transform);
@@ -267,14 +329,10 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         levelPart.showTeam = true;
         levelPart.showForce = true;
         levelPart.showSize = true;
-        levelPart.fullName = definition == null ? "Unknown Custom Prop" : definition.DisplayName;
-        levelPart.description = definition == null
-            ? "This custom prop type is not installed: " + instance.TypeId
-            : definition.Description;
-
         var marker = go.AddComponent<CustomPropMarker>();
         marker.Instance = instance;
         marker.Definition = definition;
+        UpdatePropCaption(marker);
         markers.Add(marker);
         return marker;
     }
@@ -282,16 +340,23 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     private void SyncInstances()
     {
         var known = new HashSet<CustomPropMarker>(markers);
+        var duplicates = new List<CustomPropMarker>();
+        var copies = new List<(string OriginalUid, CustomPropInstance Copy)>();
         foreach (Transform child in editor.transform)
         {
             var marker = child.GetComponent<CustomPropMarker>();
             if (marker == null || known.Contains(marker)) continue;
             var source = ReadInstance(marker.GetComponent<LevelPartGame>().part) ?? marker.Instance;
             if (source == null) throw new InvalidOperationException("Invalid duplicated custom prop.");
-            if (marker.Definition == null) CustomPropRegistry.TryGet(source.TypeId, out marker.Definition);
+            if (source.UnsupportedConfiguration) marker.Definition = null;
+            else if (marker.Definition == null) CustomPropRegistry.TryGet(source.TypeId, out marker.Definition);
             marker.Instance = CloneInstance(source, marker.Definition);
-            markers.Add(marker);
+            copies.Add((source.Uid, marker.Instance));
+            UpdatePropCaption(marker);
+            duplicates.Add(marker);
         }
+        RemapAdvancedCopies(copies);
+        markers.AddRange(duplicates);
         instances.Clear();
         for (var index = markers.Count - 1; index >= 0; index--)
         {
@@ -360,6 +425,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         else
         {
             marker.Instance = instance;
+            UpdatePropCaption(marker);
             if (marker.Definition is ICustomPropAreaDefinition)
                 marker.GetComponent<SpriteRenderer>().size = instance.Size;
         }
@@ -414,16 +480,20 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     internal GameObject[] PasteCustomParts(IEnumerable<LevelPart> parts, Vector3 center)
     {
         var sources = parts.Select(part => ReadInstance(part) ?? throw new InvalidOperationException("Invalid pasted custom prop.")).ToArray();
+        var copies = new List<(string OriginalUid, CustomPropInstance Copy)>(sources.Length);
+        foreach (var source in sources)
+        {
+            CustomPropRegistry.TryGet(source.TypeId, out var definition);
+            var instance = CloneInstance(source, source.UnsupportedConfiguration ? null : definition);
+            instance.Position = (Vector2)center + source.Position;
+            copies.Add((source.Uid, instance));
+        }
+        RemapAdvancedCopies(copies);
         var created = new List<GameObject>();
         try
         {
-            foreach (var source in sources)
-            {
-                CustomPropRegistry.TryGet(source.TypeId, out var definition);
-                var instance = CloneInstance(source, definition);
-                instance.Position = (Vector2)center + source.Position;
+            foreach (var (_, instance) in copies)
                 created.Add(CreateMarker(instance).gameObject);
-            }
             return created.ToArray();
         }
         catch
@@ -436,6 +506,64 @@ internal sealed class CustomPropEditorController : MonoBehaviour
                 Destroy(value);
             }
             throw;
+        }
+    }
+
+    private void RemapAdvancedCopies(List<(string OriginalUid, CustomPropInstance Copy)> copies)
+    {
+        static IEnumerable<(AdvancedLogicKind, AdvancedLogicData)> Advanced(IEnumerable<CustomPropInstance> props)
+        {
+            foreach (var prop in props)
+                if (prop.Data is AdvancedLogicData data && CustomPropRegistry.TryGet(prop.TypeId, out var definition)
+                    && definition is AdvancedLogicDefinition advanced)
+                    yield return (advanced.Kind, data);
+        }
+
+        if (copies.Count == 0) return;
+        var pasted = copies.Select(entry => entry.Copy).ToArray();
+        var programs = Advanced(pasted).ToArray();
+        if (programs.Length == 0 && !pasted.Any(prop => prop.Data is PlayerDetectorData detector
+                && !string.IsNullOrEmpty(detector.advancedId))) return;
+        var existing = markers.Where(marker => marker != null).Select(marker => marker.Instance).ToArray();
+        var detectorIds = new HashSet<int>();
+        foreach (var prop in existing.Concat(pasted))
+        {
+            if (prop.Data is PlayerDetectorData detector && int.TryParse(detector.advancedId, out var detectorId))
+                detectorIds.Add(detectorId);
+            if (prop.Data is AdvancedLogicData data && data.detectorId >= 0)
+                detectorIds.Add(data.detectorId);
+        }
+        var detectorCopies = new Dictionary<int, int>();
+        var next = 0;
+        foreach (var prop in pasted)
+        {
+            if (prop.Data is not PlayerDetectorData detector || !int.TryParse(detector.advancedId, out var original) || original < 0) continue;
+            if (!detectorCopies.TryGetValue(original, out var replacement))
+            {
+                while (!detectorIds.Add(next)) next++;
+                detectorCopies.Add(original, replacement = next++);
+            }
+            detector.advancedId = replacement.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        foreach (var (kind, data) in programs)
+            if (kind is AdvancedLogicKind.DetectorEvent or AdvancedLogicKind.DetectorState
+                && detectorCopies.TryGetValue(data.detectorId, out var replacement))
+                data.detectorId = replacement;
+        AdvancedLogicCopy.Remap(programs, Advanced(existing));
+        var uniqueUids = copies.GroupBy(entry => entry.OriginalUid, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() == 1)
+            .ToDictionary(group => group.Key, group => group.Single().Copy.Uid, StringComparer.OrdinalIgnoreCase);
+        foreach (var (kind, data) in programs)
+        {
+            if (kind != AdvancedLogicKind.QueryEntities || !string.Equals(data.operation?.Trim(), "PropsByUID", StringComparison.OrdinalIgnoreCase))
+                continue;
+            try
+            {
+                var input = AdvancedLogicInput.Parse(data.a);
+                if (input.Literal.Type == AdvancedLogicType.String && uniqueUids.TryGetValue(input.Literal.String.Trim(), out var replacement))
+                    data.a = "\"" + replacement + "\"";
+            }
+            catch (InvalidOperationException) { }
         }
     }
 
@@ -454,7 +582,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         marker.GetComponent<LevelPartGame>().part = ToPart(marker.Instance);
     }
 
-    private static CustomPropInstance CloneInstance(CustomPropInstance source, ICustomPropDefinition definition)
+    private static CustomPropInstance CloneInstance(CustomPropInstance source, ICustomPropDefinition? definition)
     {
         var serializedData = definition == null
             ? source.Data as string ?? string.Empty
@@ -465,6 +593,10 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             Uid = Guid.NewGuid().ToString("N"),
             TypeId = source.TypeId,
             Data = definition == null ? serializedData : definition.DeserializeData(serializedData),
+            PayloadVersion = source.PayloadVersion,
+            UnsupportedConfiguration = source.UnsupportedConfiguration,
+            Name = source.Name,
+            Note = source.Note,
             Position = source.Position,
             Rotation = source.Rotation,
             Size = source.Size
@@ -473,50 +605,116 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
     private void CreateButtons()
     {
+        advancedLogicPalette = CreateAdvancedLogicTab();
         var previousByCategory = new Dictionary<CustomPropCategory, RectTransform>();
 
         foreach (var definition in CustomPropRegistry.All)
         {
+            if (definition is AdvancedLogicDefinition { Kind: AdvancedLogicKind.PlayerModel }) continue;
             var captured = definition;
             var category = captured.EditorCategory;
+            if (category == CustomPropCategory.AdvancedLogic && advancedLogicPalette == null)
+                category = CustomPropCategory.Trigger;
             var menu = CategoryMenu(category);
             if (menu == null) continue;
             RectTransform previous;
-            if (!previousByCategory.TryGetValue(category, out previous))
+            if (!previousByCategory.TryGetValue(category, out previous) && menu != advancedLogicPalette?.content.gameObject)
                 previous = LastSpawnButton(menu);
 
-            var buttonObject = Instantiate(editor.spawnButtonPrefab, menu.transform);
-            var rect = buttonObject.GetComponent<RectTransform>();
-            if (rect != null && previous != null)
-            {
-                rect.anchoredPosition = Mathf.Abs(previous.anchoredPosition.y) < 1f
-                    ? previous.anchoredPosition + Vector2.down * 102f
-                    : new Vector2(previous.anchoredPosition.x + 121f, 0f);
-                previous = rect;
-            }
-            previousByCategory[category] = previous;
-
-            var label = buttonObject.GetComponent<TextMeshProUGUI>();
-            if (label != null) label.text = captured.DisplayName;
-            var image = buttonObject.transform.childCount > 1
-                ? buttonObject.transform.GetChild(1).GetComponent<Image>()
-                : null;
-            if (image != null)
-            {
-                image.sprite = captured.Icon;
-                image.preserveAspect = true;
-            }
-
-            var click = buttonObject.GetComponent<Button>();
-            if (click != null)
-            {
-                click.onClick.RemoveAllListeners();
-                click.onClick.AddListener(() => BeginPlacement(captured));
-            }
-
-            var icon = buttonObject.GetComponent<SpawnIcon>();
-            if (icon != null) icon.descrption = captured.Description;
+            previousByCategory[category] = CreatePaletteButton(menu, previous, captured.DisplayName,
+                captured.Description, captured.Icon, () => BeginPlacement(captured));
         }
+
+        if (advancedLogicPalette != null && previousByCategory.TryGetValue(CustomPropCategory.AdvancedLogic, out var last))
+            advancedLogicPalette.content.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, last.anchoredPosition.x + 121f);
+        if (advancedLogicPalette != null) CreatePaletteSearch();
+    }
+
+    private ScrollRect CreateAdvancedLogicTab()
+    {
+        var template = editor.triggerMenu?.GetComponentInParent<ScrollRect>(true);
+        var viewParent = template?.transform.parent;
+        if (viewParent == null || viewParent.parent == null) return null;
+
+        var nativeTabs = new List<Button>();
+        TMP_Text heading = null;
+        foreach (var button in viewParent.parent.GetComponentsInChildren<Button>(true))
+        {
+            for (var index = 0; index < button.onClick.GetPersistentEventCount(); index++)
+            {
+                if (button.onClick.GetPersistentMethodName(index) != "set_text"
+                    || button.onClick.GetPersistentTarget(index) is not TMP_Text label || label.transform.parent != viewParent) continue;
+                nativeTabs.Add(button);
+                heading = label;
+                break;
+            }
+        }
+        if (heading == null) return null;
+
+        var palette = CreateEmptyPalette(template, "Advanced Logic Palette");
+
+        var source = nativeTabs.OrderByDescending(button => ((RectTransform)button.transform).anchoredPosition.x).First();
+        var sourceRect = (RectTransform)source.transform;
+        var tab = Instantiate(source, source.transform.parent);
+        tab.name = "Advanced Logic Tab";
+        var rect = (RectTransform)tab.transform;
+        var tabWidth = sourceRect.rect.width;
+        rect.anchoredPosition = sourceRect.anchoredPosition + Vector2.right * tabWidth;
+        var icon = tab.GetComponentsInChildren<Image>(true).FirstOrDefault(image =>
+            image.transform != tab.transform && image.rectTransform.anchorMin == image.rectTransform.anchorMax);
+        if (icon != null)
+        {
+            icon.sprite = LogicPropIcon.Get("advanced-tab");
+            icon.type = Image.Type.Simple;
+            icon.color = Color.white;
+            icon.preserveAspect = true;
+        }
+        heading.rectTransform.offsetMin += Vector2.right * tabWidth;
+
+        tab.onClick = new Button.ButtonClickedEvent();
+        var nativeViews = Enumerable.Range(0, source.onClick.GetPersistentEventCount())
+            .Where(index => source.onClick.GetPersistentMethodName(index) == nameof(GameObject.SetActive))
+            .Select(index => source.onClick.GetPersistentTarget(index))
+            .OfType<GameObject>().Where(view => view.transform.parent == viewParent).ToArray();
+        tab.onClick.AddListener(() =>
+        {
+            foreach (var view in nativeViews) view.SetActive(false);
+            palette.gameObject.SetActive(true);
+            heading.text = "Advanced Logic";
+        });
+        foreach (var nativeTab in nativeTabs)
+            nativeTab.onClick.AddListener(() => palette.gameObject.SetActive(false));
+        paletteTabs = nativeTabs.Append(tab).ToArray();
+        paletteHeading = heading;
+        return palette;
+    }
+
+    private RectTransform CreatePaletteButton(GameObject menu, RectTransform previous, string name, string description, Sprite sprite, Action onClick)
+    {
+        var buttonObject = Instantiate(editor.spawnButtonPrefab, menu.transform);
+        var rect = buttonObject.GetComponent<RectTransform>();
+        if (rect != null)
+            rect.anchoredPosition = previous == null ? Vector2.zero : Mathf.Abs(previous.anchoredPosition.y) < 1f
+                ? previous.anchoredPosition + Vector2.down * 102f
+                : new Vector2(previous.anchoredPosition.x + 121f, 0f);
+
+        var label = buttonObject.GetComponent<TextMeshProUGUI>();
+        if (label != null) label.text = name;
+        var image = buttonObject.transform.childCount > 1 ? buttonObject.transform.GetChild(1).GetComponent<Image>() : null;
+        if (image != null)
+        {
+            image.sprite = sprite;
+            image.preserveAspect = true;
+        }
+        var click = buttonObject.GetComponent<Button>();
+        if (click != null)
+        {
+            click.onClick.RemoveAllListeners();
+            click.onClick.AddListener(() => onClick());
+        }
+        var icon = buttonObject.GetComponent<SpawnIcon>();
+        if (icon != null) icon.descrption = description;
+        return rect != null ? rect : previous;
     }
 
     private GameObject CategoryMenu(CustomPropCategory category)
@@ -528,6 +726,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             case CustomPropCategory.Enemy: return editor.enemyMenu;
             case CustomPropCategory.Decor: return editor.decorMenu;
             case CustomPropCategory.Trigger: return editor.triggerMenu;
+            case CustomPropCategory.AdvancedLogic: return advancedLogicPalette.content.gameObject;
             default: return editor.miscMenu;
         }
     }
@@ -729,6 +928,9 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     private void Update()
     {
         UpdateInspector();
+        UpdateAdvancedSettings();
+        UpdatePropDetails();
+        if (AdvancedSettingsOpen || PaletteSearchFocused) return;
         if (!LevelEditorReplication.CanEdit)
         {
             EndPlacement();
@@ -757,15 +959,18 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     {
         shownMarker = null;
         UpdateInspector();
+        UpdateAdvancedSettings();
     }
 
     internal void RestoreNativeInspector()
     {
         editingNote = null;
         if (!nativeInspectorCaptured) CaptureNativeInspector();
+        RestoreLogicInspectorLayout();
         foreach (var state in nativeInputs)
         {
             if (state.Input == null) continue;
+            SetFieldPicker(state.Input, null);
             state.Input.gameObject.SetActive(state.Active);
             state.Input.interactable = state.Interactable;
             state.Input.readOnly = state.ReadOnly;
@@ -783,12 +988,19 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             state.Label.text = state.Text;
         }
         shownMarker = null;
+        if (logicHelpButton != null) logicHelpButton.gameObject.SetActive(false);
+        if (propDetailsButton != null) propDetailsButton.gameObject.SetActive(false);
     }
 
     private void UpdateInspector()
     {
         if (editor == null || selectedField == null) return;
         var selected = selectedField.GetValue(editor) as GameObject;
+        var marker = selected == null ? null : selected.GetComponent<CustomPropMarker>();
+        if (logicHelpButton != null)
+            logicHelpButton.gameObject.SetActive(marker != null && marker.Definition?.EditorCategory == CustomPropCategory.AdvancedLogic);
+        if (propDetailsButton != null)
+            propDetailsButton.gameObject.SetActive(marker != null);
         var note = selected == null ? null : selected.GetComponent<LevelPartGame>();
         if (note != null && note.part?.path == PaperNoteData.Path)
         {
@@ -797,10 +1009,9 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             return;
         }
         if (!ReferenceEquals(editingNote, null)) RestoreNativeInspector();
-        var marker = selected == null ? null : selected.GetComponent<CustomPropMarker>();
-
         if (marker == null || marker.Definition == null)
         {
+            if (logicInspectorFields != null) RestoreNativeInspector();
             shownMarker = null;
             return;
         }
@@ -818,9 +1029,15 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         foreach (var input in GetInputs())
         {
             if (input == null) continue;
+            var rect = input.GetComponent<RectTransform>();
             nativeInputs.Add(new NativeInputState
             {
                 Input = input,
+                AnchorMin = rect.anchorMin,
+                AnchorMax = rect.anchorMax,
+                Pivot = rect.pivot,
+                Position = rect.anchoredPosition,
+                Size = rect.sizeDelta,
                 Active = input.gameObject.activeSelf,
                 Interactable = input.interactable,
                 ReadOnly = input.readOnly,
@@ -889,8 +1106,10 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     {
         if (marker.Instance.Data is NoPvpZoneData || marker.Instance.Data is PlayerDetectorData) return true;
         var inputs = GetInputs();
-        var labels = GetLabels();
-        var fields = marker.Definition.Fields ?? new CustomPropField[0];
+        var fields = DisplayedFields(marker);
+        var logicLayout = UsesLogicInspectorLayout(marker);
+        if (logicLayout && !ReferenceEquals(logicInspectorFields, fields)) return false;
+        var labels = logicLayout ? logicInspectorLabels! : GetLabels();
         var fieldIndex = 0;
         var secondary = false;
         var hasSize = marker.Definition is ICustomPropAreaDefinition;
@@ -898,7 +1117,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
         for (var index = 0; index < fieldSlots; index++)
         {
-            var shouldBeVisible = fieldIndex < fields.Length;
+            var shouldBeVisible = fieldIndex < VisibleFieldCount(marker, fields.Length);
             if (inputs[index] != null && inputs[index].gameObject.activeSelf != shouldBeVisible) return false;
             if (shouldBeVisible && !secondary && labels[index] != null && labels[index].text != fields[fieldIndex].Label) return false;
             AdvanceField(fields, ref fieldIndex, ref secondary);
@@ -908,6 +1127,12 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
     private void ShowGenericFields(CustomPropMarker marker, bool selectionChanged)
     {
+        var logicLayout = UsesLogicInspectorLayout(marker);
+        if (!logicLayout && logicInspectorFields != null)
+        {
+            RestoreNativeInspector();
+            shownMarker = marker;
+        }
         if (marker.Instance.Data is NoPvpZoneData zone)
         {
             RestoreNativeInspector();
@@ -932,8 +1157,12 @@ internal sealed class CustomPropEditorController : MonoBehaviour
             shownMarker = marker;
         }
         var inputs = GetInputs();
-        var labels = GetLabels();
-        var fields = marker.Definition.Fields ?? [];
+        var fields = DisplayedFields(marker);
+        var definition = marker.Definition as AdvancedLogicDefinition;
+        var operation = definition != null ? OperationField(definition) : null;
+        var reference = definition != null && marker.Instance.Data is AdvancedLogicData data
+            ? MapUidField(definition, data, fields) ?? fields.FirstOrDefault(IsReferenceInput) : null;
+        var labels = logicLayout ? PrepareLogicInspector(inputs, fields) : GetLabels();
         var fieldIndex = 0;
         var secondary = false;
         var hasSize = marker.Definition is ICustomPropAreaDefinition;
@@ -941,14 +1170,22 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
         for (var index = 0; index < fieldSlots; index++)
         {
-            var visible = fieldIndex < fields.Length;
+            var visible = fieldIndex < VisibleFieldCount(marker, fields.Length);
             if (detector && !visible) break;
             var input = inputs[index];
             input.Let(it => it.gameObject.SetActive(visible));
-            if (!visible) continue;
+            if (!visible)
+            {
+                SetFieldPicker(input, null);
+                if ((logicLayout || marker.Definition is AdvancedLogicDefinition) && labels[index] != null)
+                    labels[index].gameObject.SetActive(false);
+                continue;
+            }
 
             var field = fields[fieldIndex];
             SetEditable(input);
+            SetFieldPicker(input, !secondary && (field == operation || field == reference)
+                ? () => OpenInspectorFieldPicker(marker, field) : null);
             if (!secondary && labels[index] != null)
             {
                 labels[index].gameObject.SetActive(true);
@@ -967,6 +1204,99 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         }
         if (hasSize)
             ShowAreaSize(marker);
+    }
+
+    private static bool UsesLogicInspectorLayout(CustomPropMarker marker) =>
+        marker.Definition?.EditorCategory == CustomPropCategory.AdvancedLogic && marker.Definition is not ICustomPropAreaDefinition;
+
+    private void CreatePropInspectorButtons()
+    {
+        var delete = editor.objMenu?.GetComponentsInChildren<Button>(true).FirstOrDefault(button =>
+            Enumerable.Range(0, button.onClick.GetPersistentEventCount()).Any(index =>
+                button.onClick.GetPersistentTarget(index) == editor && button.onClick.GetPersistentMethodName(index) == "DeleteObject"));
+        if (delete == null) return;
+        var source = (RectTransform)delete.transform;
+        var side = source.rect.height;
+        var left = source.rect.xMin - side * (1f - source.pivot.x) - 4f;
+        var right = source.rect.xMax + side * source.pivot.x + 4f;
+        propDetailsButton = AddButton("Prop details", "//", left, OpenPropDetails);
+        logicHelpButton = AddButton("Advanced Logic help", "?", right, () =>
+            Application.OpenURL("https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN"));
+
+        RectTransform AddButton(string name, string label, float offset, Action action)
+        {
+            var rect = EditorPanelButton(source.parent, label, new Vector2(side, side), action);
+            rect.name = name;
+            rect.anchorMin = source.anchorMin;
+            rect.anchorMax = source.anchorMax;
+            rect.pivot = source.pivot;
+            rect.anchoredPosition = source.anchoredPosition + Vector2.right * offset;
+            rect.gameObject.SetActive(false);
+            return rect;
+        }
+    }
+
+    private TMP_Text[] PrepareLogicInspector(TMP_InputField[] inputs, CustomPropField[] fields)
+    {
+        if (!nativeInspectorCaptured) CaptureNativeInspector();
+        foreach (var state in nativeLabels)
+            if (state.Label != null) state.Label.gameObject.SetActive(false);
+
+        if (logicInspectorLabels == null)
+        {
+            logicInspectorLabels = new TMP_Text[inputs.Length];
+            for (var index = 0; index < inputs.Length; index++)
+            {
+                var label = SettingsText(editor.objMenu.transform, "", Vector2.zero, Vector2.zero, 18);
+                label.name = "Logic field label";
+                label.alignment = TextAlignmentOptions.MidlineLeft;
+                FitInspectorLabel(label, 18f);
+                logicInspectorLabels[index] = label;
+            }
+        }
+        for (var index = 0; index < inputs.Length; index++)
+        {
+            var top = 120f + index * 46f;
+            PlaceLogicInspectorRow(logicInspectorLabels[index].rectTransform, 0f, 0.64f, 9f, -5f, top);
+            if (inputs[index] != null)
+                PlaceLogicInspectorRow(inputs[index].GetComponent<RectTransform>(), 0.64f, 1f, 4f, -10f, top);
+        }
+        logicInspectorFields = fields;
+        return logicInspectorLabels;
+    }
+
+    private static void FitInspectorLabel(TMP_Text label, float maxSize)
+    {
+        label.enableWordWrapping = false;
+        label.enableAutoSizing = true;
+        label.fontSizeMin = 12f;
+        label.fontSizeMax = maxSize;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+    }
+
+    private static void PlaceLogicInspectorRow(RectTransform rect, float left, float right, float leftInset, float rightInset, float top)
+    {
+        rect.anchorMin = new Vector2(left, 1f);
+        rect.anchorMax = new Vector2(right, 1f);
+        rect.offsetMin = new Vector2(leftInset, -top - 38f);
+        rect.offsetMax = new Vector2(rightInset, -top);
+    }
+
+    private void RestoreLogicInspectorLayout()
+    {
+        if (logicInspectorFields == null) return;
+        foreach (var label in logicInspectorLabels!) label.gameObject.SetActive(false);
+        foreach (var state in nativeInputs)
+        {
+            if (state.Input == null) continue;
+            var rect = state.Input.GetComponent<RectTransform>();
+            rect.anchorMin = state.AnchorMin;
+            rect.anchorMax = state.AnchorMax;
+            rect.pivot = state.Pivot;
+            rect.anchoredPosition = state.Position;
+            rect.sizeDelta = state.Size;
+        }
+        logicInspectorFields = null;
     }
 
     private void ShowAreaSize(CustomPropMarker marker)
@@ -992,17 +1322,18 @@ internal sealed class CustomPropEditorController : MonoBehaviour
                 zone.activationId = Mathf.Max(0, activationId);
             return;
         }
-        var fields = shownMarker.Definition.Fields ?? new CustomPropField[0];
+        var fields = DisplayedFields(shownMarker);
         var inputs = GetInputs();
         var fieldIndex = 0;
         var secondary = false;
         var fieldSlots = shownMarker.Definition is ICustomPropAreaDefinition ? inputs.Length - 2 : inputs.Length;
-        for (var index = 0; index < fieldSlots && fieldIndex < fields.Length; index++)
+        for (var index = 0; index < fieldSlots && fieldIndex < VisibleFieldCount(shownMarker, fields.Length); index++)
         {
             if (inputs[index] == input)
             {
                 if (secondary) fields[fieldIndex].WriteSecondary(shownMarker.Instance.Data, input.text);
                 else fields[fieldIndex].Write(shownMarker.Instance.Data, input.text);
+                ValidateAdvanced(shownMarker);
                 return;
             }
             AdvanceField(fields, ref fieldIndex, ref secondary);
@@ -1060,6 +1391,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
         foreach (var candidate in editor.objMenu.GetComponentsInChildren<TMP_Text>(true))
         {
             if (candidate == null || candidate.transform.IsChildOf(inputTransform)) continue;
+            if (logicInspectorLabels != null && Array.IndexOf(logicInspectorLabels, candidate) >= 0) continue;
             if (candidate.GetComponentInParent<TMP_InputField>() != null) continue;
             if (!string.IsNullOrEmpty(nativeName) && candidate.text == nativeName) return candidate;
 
@@ -1090,6 +1422,7 @@ internal sealed class CustomPropEditorController : MonoBehaviour
     private sealed class NativeInputState
     {
         internal TMP_InputField Input;
+        internal Vector2 AnchorMin, AnchorMax, Pivot, Position, Size;
         internal bool Active;
         internal bool Interactable;
         internal bool ReadOnly;
@@ -1132,6 +1465,9 @@ internal sealed class CustomPropEditorController : MonoBehaviour
 
     private void OnDestroy()
     {
+        CloseAdvancedSettings();
+        CloseLogicPicker();
+        ClosePropDetails();
         EndPlacement();
     }
 }

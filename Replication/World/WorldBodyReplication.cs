@@ -2,6 +2,117 @@
 
 public class WorldBodyReplication
 {
+    private readonly Dictionary<Rigidbody2D, WorldBodyProperties> mapProperties = new();
+    private readonly Dictionary<Rigidbody2D, (Collider2D Collider, PhysicsMaterial2D Original, PhysicsMaterial2D Local)> mapMaterials = new();
+
+    internal WorldBodyProperties? MapPropertiesFor(Rigidbody2D body) =>
+        mapProperties.TryGetValue(body, out var properties) ? properties : null;
+
+    internal WorldBodyProperties? CaptureMapProperties(Rigidbody2D body, CrateScript crate)
+    {
+        var properties = MapPropertiesFor(body);
+        if (crate == null || properties?.CrateHealth is not float previous) return properties;
+        var health = Mathf.Clamp(crate.health, 0, AdvancedPlayerActionPacket.MaxHealthAmount);
+        if (health == previous) return properties;
+        return RecordCrateHealth(body, health);
+    }
+
+    internal WorldBodyProperties RecordCrateHealth(Rigidbody2D body, float health)
+    {
+        var updated = MapPropertiesFor(body)?.Copy() ?? new WorldBodyProperties();
+        updated.CrateHealth = health;
+        mapProperties[body] = updated;
+        return updated;
+    }
+
+    internal static SpriteRenderer MapSprite(Rigidbody2D body) => body.GetComponentInChildren<SpriteRenderer>(true)
+        ?? throw new InvalidOperationException("The selected body has no sprite renderer.");
+
+    internal void ApplyMapProperties(Rigidbody2D body, WorldBodyProperties properties, bool requireComponents = false,
+        GameObject? activationTarget = null)
+    {
+        if (!requireComponents && properties.ContentEquals(MapPropertiesFor(body))) return;
+        var sprite = properties.Color.HasValue || properties.Visible.HasValue
+            ? body.GetComponentInChildren<SpriteRenderer>(true) : null;
+        var collider = properties.CollisionEnabled.HasValue || properties.Friction.HasValue || properties.Bounciness.HasValue
+            ? body.GetComponentInChildren<Collider2D>(true) : null;
+        var crate = properties.CrateHealth.HasValue ? BodyLayoutFor(body).Crate : null;
+        if (requireComponents && ((properties.Color.HasValue || properties.Visible.HasValue) && sprite == null
+            || (properties.CollisionEnabled.HasValue || properties.Friction.HasValue || properties.Bounciness.HasValue)
+                && collider == null || properties.CrateHealth.HasValue && (crate == null || crate.health <= 0)))
+            throw new InvalidOperationException("The selected body does not expose this property.");
+
+        if (properties.Scale is float scale)
+            body.transform.localScale = new Vector3(scale, scale, body.transform.localScale.z);
+        if (properties.Mass is float mass)
+        {
+            body.useAutoMass = false;
+            body.mass = mass;
+        }
+        if (crate != null && properties.CrateHealth is float health && crate.health != health)
+            crate.health = health;
+        if (properties.GravityScale is float gravity) body.gravityScale = gravity;
+        if (properties.PhysicsEnabled is bool physics) LoadDistanceSystem.SetMapSimulation(body, physics);
+        if (sprite != null)
+        {
+            if (properties.Color is { } color) sprite.color = new Color(color.R, color.G, color.B, color.A);
+            if (properties.Visible is bool visible) sprite.enabled = visible;
+        }
+        if (collider != null)
+        {
+            if (properties.CollisionEnabled is bool collision) collider.enabled = collision;
+            if (properties.Friction.HasValue || properties.Bounciness.HasValue)
+            {
+                if (!mapMaterials.TryGetValue(body, out var material) || material.Collider != collider)
+                {
+                    DisposeMapMaterial(body);
+                    var original = collider.sharedMaterial;
+                    var local = new PhysicsMaterial2D
+                    {
+                        friction = original == null ? 0.4f : original.friction,
+                        bounciness = original == null ? 0f : original.bounciness
+                    };
+                    mapMaterials[body] = material = (collider, original, local);
+                    collider.sharedMaterial = local;
+                }
+                if (properties.Friction is float friction) material.Local.friction = friction;
+                if (properties.Bounciness is float bounce) material.Local.bounciness = bounce;
+            }
+        }
+        mapProperties[body] = properties;
+        if (properties.Enabled is bool enabled)
+        {
+            var target = activationTarget != null ? activationTarget : body.gameObject;
+            if (target.activeSelf != enabled) target.SetActive(enabled);
+        }
+    }
+
+    internal void ClearMapProperties()
+    {
+        foreach (var material in mapMaterials.Values) DisposeMapMaterial(material);
+        mapMaterials.Clear();
+        mapProperties.Clear();
+    }
+
+    private static void DisposeMapMaterial((Collider2D Collider, PhysicsMaterial2D Original, PhysicsMaterial2D Local) material)
+    {
+        if (material.Collider != null && material.Collider.sharedMaterial == material.Local)
+            material.Collider.sharedMaterial = material.Original;
+        UnityEngine.Object.Destroy(material.Local);
+    }
+
+    private void DisposeMapMaterial(Rigidbody2D body)
+    {
+        if (!mapMaterials.TryGetValue(body, out var material)) return;
+        mapMaterials.Remove(body);
+        DisposeMapMaterial(material);
+    }
+
+    internal void RemoveMapProperties(Rigidbody2D body)
+    {
+        mapProperties.Remove(body);
+        DisposeMapMaterial(body);
+    }
     internal readonly Dictionary<string, Rigidbody2D> bodies = new();
     internal readonly Dictionary<Rigidbody2D, string> ids = new();
     internal readonly Dictionary<string, ulong> wireIds = new();
@@ -85,6 +196,7 @@ public class WorldBodyReplication
         string id;
         if (ids.TryGetValue(body, out id))
         {
+            RemoveMapProperties(body);
             bodies.Remove(id);
             ids.Remove(body);
             propAuthorities.Remove(id);
@@ -337,6 +449,7 @@ public class WorldBodyReplication
         if (!MultiplayerSession.IsHost && IsDoorBody(body)) return;
         authoritativeStates[body] = state;
         lodPositions[body] = state.position;
+        if (MapPropertiesFor(body)?.Enabled == false) return;
         if (state.safetyRailing && !state.safetyRailingAttached) DetachSafetyRailing(body);
         
         ApplyVehicleState(body, state);
@@ -354,7 +467,7 @@ public class WorldBodyReplication
         float controlUntil;
         if (!mechanism && locallyControlledUntil.TryGetValue(body, out controlUntil))
         {
-            if (state.bodyType != RigidbodyType2D.Kinematic && Time.unscaledTime < controlUntil)
+            if (state.simulated && state.bodyType != RigidbodyType2D.Kinematic && Time.unscaledTime < controlUntil)
             {
                 body.simulated = true;
                 body.bodyType = RigidbodyType2D.Dynamic;

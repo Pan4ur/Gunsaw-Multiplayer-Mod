@@ -141,6 +141,13 @@ internal static partial class TeamSystem
 
     internal static void ForgetPeer(ushort peerId) => playerTeams.Remove(peerId);
 
+    internal static bool SetFromMap(ushort peerId, string name)
+    {
+        if (!MultiplayerSession.IsHost || !Enabled || !HasTeam(name)) return false;
+        if (Name(peerId) != name) Set(peerId, name);
+        return true;
+    }
+
     internal static void SendAll(ushort peerId)
     {
         if (!MultiplayerSession.IsHost || !Enabled) return;
@@ -154,6 +161,9 @@ internal static partial class TeamSystem
     public static bool IsTeammate(BodyScript other) => IsTeammate(NetworkAvatarManager.PeerIdOfBody(other));
 
     public static bool IsTeammate(ushort other) => Same(MultiplayerSession.LocalPeerId, other);
+
+    internal static bool BlocksFriendlyDamage(ushort source, ushort target) =>
+        source != target && (PropHuntSystem.Enabled || !MultiplayerSession.FriendlyFire) && Same(source, target);
 
     
     internal static string Name(ushort id) => playerTeams.TryGetValue(id, out var value) ? value : "";

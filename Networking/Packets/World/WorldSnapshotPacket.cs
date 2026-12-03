@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-internal readonly struct WorldBodySnapshot
+internal struct WorldBodySnapshot
 {
     [StructLayout(LayoutKind.Explicit)]
     private struct SingleBits
@@ -11,6 +11,7 @@ internal readonly struct WorldBodySnapshot
 
     internal readonly ulong Id;
     internal readonly bool Destroyed;
+    internal readonly bool SilentRemoval;
     internal readonly bool IsDroppedWeapon;
     internal readonly bool IsCrate;
     internal readonly byte CratePrefabId;
@@ -24,6 +25,7 @@ internal readonly struct WorldBodySnapshot
     internal readonly bool VehicleEngineDisabled, VehicleJointAttached;
     internal readonly ulong WeaponId;
     internal readonly int Ammo;
+    internal WorldBodyProperties? Properties { get; set; }
 
     internal WorldBodySnapshot(ulong id, bool destroyed, bool isDroppedWeapon = false, bool isCrate = false,
         byte cratePrefabId = 0, float positionX = 0f, float positionY = 0f, float rotation = 0f,
@@ -32,10 +34,11 @@ internal readonly struct WorldBodySnapshot
         int constraints = 0, byte bodyType = 0, bool simulated = false, bool awake = false,
         bool safetyRailing = false, bool safetyRailingAttached = false, bool isVehiclePart = false,
         float vehiclePartHealth = 0f, float vehicleHealth = 0f, bool vehicleEngineDisabled = false,
-        bool vehicleJointAttached = false, ulong weaponId = 0, int ammo = 0)
+        bool vehicleJointAttached = false, ulong weaponId = 0, int ammo = 0, bool silentRemoval = false)
     {
         Id = id;
         Destroyed = destroyed;
+        SilentRemoval = silentRemoval;
         IsDroppedWeapon = isDroppedWeapon;
         IsCrate = isCrate;
         CratePrefabId = cratePrefabId;
@@ -62,12 +65,13 @@ internal readonly struct WorldBodySnapshot
         VehicleJointAttached = vehicleJointAttached;
         WeaponId = weaponId;
         Ammo = ammo;
+        Properties = null;
     }
 
     internal bool WireEquals(WorldBodySnapshot other)
     {
         if (Id != other.Id || Destroyed != other.Destroyed) return false;
-        if (Destroyed) return true;
+        if (Destroyed) return SilentRemoval == other.SilentRemoval;
         if (IsDroppedWeapon != other.IsDroppedWeapon || IsCrate != other.IsCrate ||
             HasMechanismTarget != other.HasMechanismTarget || IsVehiclePart != other.IsVehiclePart ||
             (IsCrate && CratePrefabId != other.CratePrefabId)) return false;
@@ -86,7 +90,7 @@ internal readonly struct WorldBodySnapshot
                               VehicleEngineDisabled != other.VehicleEngineDisabled ||
                               VehicleJointAttached != other.VehicleJointAttached)) return false;
         if (IsDroppedWeapon && (WeaponId != other.WeaponId || Ammo != other.Ammo)) return false;
-        return true;
+        return Properties == other.Properties || Properties?.ContentEquals(other.Properties) == true;
     }
 
     private static bool SameBits(float left, float right)
@@ -97,6 +101,11 @@ internal readonly struct WorldBodySnapshot
     internal void Write(ref PacketWriter writer)
     {
         writer.WriteUInt64(Id);
+        if (Destroyed)
+        {
+            writer.WriteByte(SilentRemoval ? (byte)3 : (byte)1);
+            return;
+        }
         var flags = (ushort)((Destroyed ? 1 << 0 : 0) |
                              (IsDroppedWeapon ? 1 << 1 : 0) |
                              (IsCrate ? 1 << 2 : 0) |
@@ -111,7 +120,6 @@ internal readonly struct WorldBodySnapshot
                              ((BodyType & 3) << 11) |
                              ((Constraints & 7) << 13));
         writer.WriteByte((byte)flags);
-        if (Destroyed) return;
         writer.WriteByte((byte)(flags >> 8));
         if (IsCrate) writer.WriteByte(CratePrefabId);
         writer.WriteSingle(PositionX);
@@ -143,7 +151,7 @@ internal readonly struct WorldBodySnapshot
     {
         var id = reader.ReadUInt64();
         var flags = (int)reader.ReadByte();
-        if ((flags & (1 << 0)) != 0) return new WorldBodySnapshot(id, true);
+        if ((flags & (1 << 0)) != 0) return new WorldBodySnapshot(id, true, silentRemoval: (flags & (1 << 1)) != 0);
         flags |= reader.ReadByte() << 8;
         var dropped = (flags & (1 << 1)) != 0;
         var crate = (flags & (1 << 2)) != 0;
@@ -210,9 +218,24 @@ internal readonly struct WorldSnapshotPacket : IGamePacket
     {
         writer.WriteInt32(SceneEpoch);
         writer.WriteInt32(Sequence);
-        writer.WriteUInt16((ushort) Math.Min(Bodies.Length, ushort.MaxValue));
-        for (var index = 0; index < Bodies.Length && index < ushort.MaxValue; index++) Bodies[index].Write(ref writer);
-        if (!float.IsNaN(SampleTime)) writer.WriteSingle(SampleTime);
+        var count = Math.Min(Bodies.Length, ushort.MaxValue);
+        writer.WriteUInt16((ushort)count);
+        var propertyCount = 0;
+        for (var index = 0; index < count; index++)
+        {
+            var body = Bodies[index];
+            body.Write(ref writer);
+            if (!body.Destroyed && body.Properties != null) propertyCount++;
+        }
+        if (!float.IsNaN(SampleTime) || propertyCount != 0) writer.WriteSingle(SampleTime);
+        if (propertyCount == 0) return;
+        writer.WriteUInt16((ushort)propertyCount);
+        for (var index = 0; index < count; index++)
+        {
+            if (Bodies[index].Destroyed || Bodies[index].Properties is not { } properties) continue;
+            writer.WriteUInt16((ushort)index);
+            properties.Write(ref writer);
+        }
     }
 
     internal static bool TryReadSequence(byte[] data, out int sequence)
@@ -278,6 +301,21 @@ internal readonly struct WorldSnapshotPacket : IGamePacket
         var sampleTime = reader.Remaining > 0 ? reader.ReadSingle() : float.NaN;
         if (!float.IsNaN(sampleTime) && (float.IsInfinity(sampleTime) || sampleTime < 0f))
             throw new InvalidDataException("Invalid world sample time.");
+        if (reader.Remaining > 0)
+        {
+            var propertyCount = reader.ReadUInt16();
+            if (propertyCount == 0 || propertyCount > count) throw new InvalidDataException("Invalid world body property count.");
+            var previous = -1;
+            for (var index = 0; index < propertyCount; index++)
+            {
+                var target = reader.ReadUInt16();
+                if (target <= previous || target >= count || bodies[target].Destroyed)
+                    throw new InvalidDataException("Invalid world body property target.");
+                bodies[target].Properties = WorldBodyProperties.Read(ref reader);
+                previous = target;
+            }
+            if (reader.Remaining != 0) throw new InvalidDataException("Unexpected world snapshot data.");
+        }
         return new WorldSnapshotPacket(sceneEpoch, sequence, bodies, sampleTime);
     }
 }

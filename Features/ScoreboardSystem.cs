@@ -32,6 +32,9 @@ internal static class ScoreboardSystem
     private static readonly Dictionary<ushort, int> hostKills = [];
     private static readonly Dictionary<ushort, int> hostKillStreaks = [];
     private static readonly HashSet<ushort> hostPvpVictims = [];
+    private static readonly Dictionary<ushort, (int Value, int Revision)> mapScores = [];
+    private static int mapScoreScene = int.MinValue;
+    private static int mapScoreRevision;
     private static int scene = int.MinValue, localDeaths;
     private static int localPvpHeadShots, localPvpKills;
     private static float localDamageDealt, localDamageReceived, localPvpDamageDealt;
@@ -41,12 +44,45 @@ internal static class ScoreboardSystem
 
     internal static PlayerPerformance ForPlayer(ushort peerId) => scores.TryGetValue(peerId, out var score) ? score : default;
 
+    internal static int? MapScore(ushort peer) => mapScoreScene == SceneManager.GetActiveScene().handle
+        && mapScores.TryGetValue(peer, out var score) ? score.Value : null;
+
+    private static void EnsureMapScores()
+    {
+        var handle = SceneManager.GetActiveScene().handle;
+        if (mapScoreScene == handle) return;
+        mapScoreScene = handle;
+        mapScores.Clear();
+        mapScoreRevision = 0;
+    }
+
+    internal static void ChangeMapScore(ushort peer, int amount, bool add)
+    {
+        EnsureMapScores();
+        var next = (add ? (long)(MapScore(peer) ?? 0) : 0L) + amount;
+        if (next is < -999999 or > 999999) throw new InvalidOperationException("Map scores must be between -999999 and 999999.");
+        SetMapScore(peer, (int)next);
+    }
+
+    internal static void ResetMapScores()
+    {
+        EnsureMapScores();
+        foreach (var peer in mapScores.Keys.ToArray()) SetMapScore(peer, 0);
+    }
+
+    private static void SetMapScore(ushort peer, int value)
+    {
+        mapScores[peer] = (value, ++mapScoreRevision);
+        if (MultiplayerSession.IsHost) MultiplayerSession.Send(ToPacket(peer, ForPlayer(peer)));
+    }
+
     internal static void ForgetPeer(ushort peerId)
     {
         scores.Remove(peerId);
         hostKills.Remove(peerId);
         hostKillStreaks.Remove(peerId);
         hostPvpVictims.Remove(peerId);
+        mapScores.Remove(peerId);
     }
 
     internal static void PreserveForNextScene() => preserveForNextScene = true;
@@ -55,6 +91,7 @@ internal static class ScoreboardSystem
     {
         if (!MultiplayerSession.IsActive)
         {
+            EnsureMapScores();
             scores.Clear();
             hostKills.Clear();
             hostKillStreaks.Clear();
@@ -68,6 +105,7 @@ internal static class ScoreboardSystem
         }
         
         var currentScene = SceneManager.GetActiveScene().handle;
+        EnsureMapScores();
         if (scene != currentScene)
         {
             scene = currentScene;
@@ -109,14 +147,22 @@ internal static class ScoreboardSystem
                 scores[senderId] = score;
                 MultiplayerSession.Send(ToPacket(senderId, score));
             }
-            else if (senderId == 1 && packet.PlayerId != 0) scores[packet.PlayerId] = FromPacket(packet);
+            else if (senderId == MultiplayerSession.HostPeerId && packet.PlayerId != 0)
+            {
+                scores[packet.PlayerId] = FromPacket(packet);
+                if (packet.MapScore is >= -999999 and <= 999999 && packet.MapEpoch == MultiplayerSession.CurrentSceneEpoch
+                    && (!mapScores.TryGetValue(packet.PlayerId, out var previous) || packet.ScoreRevision > previous.Revision))
+                    mapScores[packet.PlayerId] = (packet.MapScore.Value, packet.ScoreRevision);
+            }
         }
 
         PlayerKillPacket killPacket;
         while (MultiplayerSession.TryTakePlayerKill(out senderId, out killPacket))
         {
-            if (!MultiplayerSession.IsHost || senderId == 0 || killPacket.KillerId == 0 || killPacket.KillerId == senderId) continue;
+            if (!MultiplayerSession.IsHost || senderId == 0 || killPacket.KillerId == 0 || killPacket.KillerId == senderId
+                || killPacket.Epoch is int epoch && epoch != MultiplayerSession.CurrentSceneEpoch) continue;
             RecordHostKill(killPacket.KillerId, true);
+            LogicTickService.PublishPlayerKill(killPacket.KillerId, senderId, killPacket.Weapon, killPacket.Cause);
             NetworkAvatarManager.RoutePlayerKillScreenEffect(killPacket.KillerId);
         }
 
@@ -144,17 +190,19 @@ internal static class ScoreboardSystem
         if (peerId != 0) RecordHostKill(peerId, false);
     }
 
-    internal static void RecordHostPvpKill(ushort killerPeerId, ushort victimPeerId)
+    internal static void RecordHostPvpKill(ushort killerPeerId, ushort victimPeerId, string weapon, PlayerDeathCause cause)
     {
         if (!MultiplayerSession.IsHost || !MultiplayerSession.PvpEnabled || killerPeerId == 0 ||
             victimPeerId == 0 || killerPeerId == victimPeerId || !hostPvpVictims.Add(victimPeerId)) return;
         RecordHostKill(killerPeerId, true);
+        LogicTickService.PublishPlayerKill(killerPeerId, victimPeerId, weapon, cause);
     }
 
     private static void RecordHostKill(ushort peerId, bool playerKill)
     {
-        hostKills[peerId] = KillsFor(peerId) + 1;
         if (peerId == MultiplayerSession.LocalPeerId) GunGameRule.RecordKill();
+        if (!MultiplayerSession.DefaultScoring) return;
+        hostKills[peerId] = KillsFor(peerId) + 1;
         if (!playerKill) return;
         var streak = hostKillStreaks.TryGetValue(peerId, out var previous) ? previous + 1 : 1;
         hostKillStreaks[peerId] = streak;
@@ -245,6 +293,9 @@ internal static class ScoreboardSystem
     private static PlayerPerformance FromPacket(PlayerPerformancePacket packet) => 
         new(packet.HitShots, packet.MissedShots, packet.HeadShots, packet.DamageDealt, packet.DamageReceived, packet.Kills, packet.Deaths);
 
-    private static PlayerPerformancePacket ToPacket(ushort peerId, PlayerPerformance score) => 
-        new(peerId, score.Hits, score.Misses, score.Heads, score.DamageDealt, score.DamageReceived, score.Kills, score.Deaths);
+    private static PlayerPerformancePacket ToPacket(ushort peerId, PlayerPerformance score) =>
+        mapScores.TryGetValue(peerId, out var mapScore)
+            ? new(peerId, score.Hits, score.Misses, score.Heads, score.DamageDealt, score.DamageReceived, score.Kills,
+                score.Deaths, mapScore.Value, MultiplayerSession.CurrentSceneEpoch, mapScore.Revision)
+            : new(peerId, score.Hits, score.Misses, score.Heads, score.DamageDealt, score.DamageReceived, score.Kills, score.Deaths);
 }

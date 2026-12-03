@@ -25,6 +25,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     private const string CWF = "com.Jimmyking.CustomWeaponFramework";
 
     internal static GunsawMultiplayerPlugin Instance { get; private set; }
+    internal int UnityThreadId { get; private set; }
 
     internal readonly List<LobbyInfo> lobbies = [];
     internal readonly List<ServerInfo> servers = [];
@@ -36,6 +37,9 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     internal bool firstBoot;
     private ConfigEntry<string> savedPlayerName;
     private ConfigEntry<string> savedLobbyName;
+    private ConfigEntry<bool>? allowMapGameRules;
+    private ConfigEntry<string>? mapChangeTargets;
+    internal bool AllowsMapGameRules => allowMapGameRules?.Value == true;
     private readonly List<Func<bool>> lobbySettingSavers = [];
     private readonly List<LobbyPreset> lobbyPresets = [];
     internal bool visible;
@@ -95,6 +99,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     {
         KeepMultiplayerRunningInBackground();
         Instance = this;
+        UnityThreadId = Environment.CurrentManagedThreadId;
         NametagSettings.Initialize();
         _chatCommandSystem = new ChatCommandSystem();
         firstBoot = !File.Exists(Config.ConfigFilePath);
@@ -104,6 +109,8 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         lobbyServerAddress = DisplayServerAddress(masterUrl.Value);
         savedPlayerName = Config.Bind("Lobby", "PlayerName", playerName, "Name shown to other players.");
         savedLobbyName = Config.Bind("Lobby", "LobbyName", lobbyName, "Default name for new lobbies.");
+        allowMapGameRules = Config.Bind("Lobby", "AllowMapGameRules", false, "Allow custom maps to override gameplay rules for the current map.");
+        mapChangeTargets = Config.Bind("Lobby", "MapChangeTargets", "", "Local map names, separated by semicolons, that map logic can load.");
         lobbySettingSavers.AddRange(LobbySettingsSchema.BindConfig(Config, () => lobbySettings));
         playerName = savedPlayerName.Value;
         lobbyName = savedLobbyName.Value;
@@ -173,6 +180,10 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
             action();
         }
         MultiplayerSession.UpdateConnection();
+        MapGameRules.ObserveScene(SceneManager.GetActiveScene().handle);
+        AdvancedLogicPlayerActions.PumpNetwork();
+        AdvancedLogicAutomaticRespawn.PumpNetwork();
+        AdvancedLogicControlledDeath.Pump();
         MultiplayerSession.UpdateAddonChannels();
         ushort suggestingPeer;
         CustomLevelSuggestionPacket suggestion;
@@ -187,7 +198,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         ScoreboardSystem.Tick();
         PropHuntSystem.Tick();
         GunGameRule.Tick();
-        AutoRestartSystem.Tick(lobbySettings.AutoRestart);
+        AutoRestartSystem.Tick(MultiplayerSession.AutoRestart);
         MultiplayerSession.SyncBrutalMode();
         BlackoutRule.Tick();
         ObserverSystem.Tick();
@@ -581,12 +592,43 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         }
         try
         {
-            MultiplayerSession.StartHostCustomLevel(customLevelJson, customLevelCode);
-            StartCustomLevelLocally(customLevelJson);
-            RPCManager.CheckInstance();
-            RPCManager.instance?.UpdateCustomLevel(customLevelCode);
+            StartHostedCustomLevel(customLevelJson, customLevelCode);
         }
         catch (Exception e) { status = "Could not start custom level: " + e.Message; }
+    }
+
+    internal void ChangeMapFromLogic(string name)
+    {
+        name = name.Trim();
+        if (!MultiplayerSession.IsHosting || name.Length is 0 or > 128
+            || mapChangeTargets?.Value.Split(';').Any(target => string.Equals(target.Trim(), name, StringComparison.OrdinalIgnoreCase)) != true)
+            throw new InvalidOperationException("The host has not allowed this Change Map target.");
+        if (SceneLoader.main == null || SceneLoader.main.isLoading)
+            throw new InvalidOperationException("The scene loader is busy.");
+        try
+        {
+            var code = CustomLevelBrowserUi.LocalLevelCode(name)
+                ?? throw new InvalidOperationException("Change Map requires one local map with the approved name.");
+            var json = CustomLevelCode.DecodeAndValidateCatalogLevelCode(code, 4 * 1024 * 1024);
+            if (string.Equals(SceneLoader.main.levelEditString, json, StringComparison.Ordinal))
+                throw new InvalidOperationException("Use Restart Level to reload the current map.");
+            StartHostedCustomLevel(json, code, true);
+            customLevelJson = json;
+            customLevelCode = code;
+        }
+        catch (Exception exception) when (exception is IOException or FormatException or ArgumentException)
+        {
+            throw new InvalidOperationException("The approved local map could not be loaded.", exception);
+        }
+    }
+
+    private void StartHostedCustomLevel(string json, string code, bool notifyReload = false)
+    {
+        MultiplayerSession.StartHostCustomLevel(json, code);
+        if (notifyReload) MultiplayerSession.NotifyHostSceneReload("LevelLoader", true);
+        StartCustomLevelLocally(json);
+        RPCManager.CheckInstance();
+        RPCManager.instance?.UpdateCustomLevel(code);
     }
 
     internal void SuggestCustomLevel()

@@ -36,6 +36,8 @@ internal sealed class NpcReplication : MonoBehaviour
     private readonly List<NpcState> decodedStates = new();
     private readonly Dictionary<BodyScript, NpcProxy> clientBodies = new();
     private readonly HashSet<NpcProxy> clientProxies = [];
+    private readonly HashSet<ulong> advancedNpcRemovals = new();
+    private readonly List<ulong> pendingAdvancedNpcRemovals = new();
     private readonly Dictionary<string, float> prefabRetryAt = new();
     private float nextSnapshot;
     private float nextDiscovery;
@@ -136,7 +138,7 @@ internal sealed class NpcReplication : MonoBehaviour
             if (scene.name == "LevelEditor") return;
             var isHost = MultiplayerSession.IsHost;
             var sceneChanged = activeSceneHandle != scene.handle;
-            var roleChanged = wasConnected && wasHost != isHost;
+            var roleChanged = (wasConnected || wasHost) && wasHost != isHost;
             if (sceneChanged || roleChanged)
             {
                 ResetReplication(wasConnected && !wasHost);
@@ -146,7 +148,7 @@ internal sealed class NpcReplication : MonoBehaviour
 
             if (!MultiplayerSession.IsConnected)
             {
-                if (wasConnected)
+                if (wasConnected && !isHost)
                     ResetReplication(true);
                 wasConnected = false;
                 wasHost = isHost;
@@ -154,7 +156,10 @@ internal sealed class NpcReplication : MonoBehaviour
             }
 
             if (!wasConnected)
+            {
                 nextDiscovery = 0f;
+                nextFullSnapshot = 0f;
+            }
             
             wasConnected = true;
             wasHost = isHost;
@@ -330,6 +335,24 @@ internal sealed class NpcReplication : MonoBehaviour
         pendingBodies[body] = Time.unscaledTime + NewBodyRegistrationDelay;
     }
 
+    internal void RemoveAdvancedNpc(BodyScript body)
+    {
+        registeredBodies.Remove(body);
+        pendingBodies.Remove(body);
+        if (!hostIds.TryGetValue(body, out var id)) return;
+        var wireId = WireId(id);
+        if (advancedNpcRemovals.Add(wireId)) pendingAdvancedNpcRemovals.Add(wireId);
+        RemoveHostLayout(body);
+        hostIds.Remove(body);
+        npcRoots.Remove(body);
+        hostNpcs.Remove(id);
+    }
+
+    internal void RefreshMapProperties(BodyScript body)
+    {
+        if (hostIds.TryGetValue(body, out var id)) lastSentStates.Remove(id);
+    }
+
     private void DiscoverBodies()
     {
         var scene = SceneManager.GetActiveScene();
@@ -363,12 +386,21 @@ internal sealed class NpcReplication : MonoBehaviour
         SawTuner.Apply(body);
         id = StableId(body);
         var root = NpcRoot(body);
+        var firstRegistration = !hostIds.ContainsKey(body);
+        if (body.rb != null && WorldReplication.Instance?.bodies.MapPropertiesFor(body.rb)?.Enabled == false)
+        {
+            hostIds[body] = id;
+            hostNpcs[id] = body;
+            if (firstRegistration) LogicTickService.PublishNpcActivity("SPAWNED", body);
+            return true;
+        }
         if (!root.activeSelf) root.SetActive(true);
+        var allowsAi = AdvancedLogicNpcMovement.AllowsAi(body);
         foreach (var ai in root.GetComponentsInChildren<AIScript>(true))
         {
             if (ai == null || ai.body != body) continue;
             if (!ai.gameObject.activeSelf) ai.gameObject.SetActive(true);
-            ai.enabled = true;
+            ai.enabled = allowsAi;
             body.onScreen = true;
         }
         foreach (var animator in root.GetComponentsInChildren<Animator>(true))
@@ -379,6 +411,7 @@ internal sealed class NpcReplication : MonoBehaviour
         }
         hostIds[body] = id;
         hostNpcs[id] = body;
+        if (firstRegistration) LogicTickService.PublishNpcActivity("SPAWNED", body);
         return true;
     }
 
@@ -473,7 +506,7 @@ internal sealed class NpcReplication : MonoBehaviour
         return root != null && (rigidbody.transform == root.transform || rigidbody.transform.IsChildOf(root.transform));
     }
 
-    private static GameObject NpcRoot(BodyScript body)
+    internal static GameObject NpcRoot(BodyScript body)
     {
         if (body == null) return null;
         var currentInstance = Instance;
@@ -497,13 +530,16 @@ internal sealed class NpcReplication : MonoBehaviour
         var fullSnapshot = Time.unscaledTime >= nextFullSnapshot;
         if (fullSnapshot) nextFullSnapshot = Time.unscaledTime + FullSnapshotInterval;
         var changed = new List<NpcSerializedState>();
+        List<(ushort Index, WorldBodyProperties Properties)>? mapProperties = null;
         var liveIds = new HashSet<string>();
         var stateSerializeStarted = MultiplayerPerformance.StartPhase();
         foreach (var pair in hostNpcs)
         {
             if (pair.Value == null) continue;
             liveIds.Add(pair.Key);
-            if (!LoadDistanceSystem.IsNpcNearAnyPlayer(pair.Value)) continue;
+            var body = pair.Value.rb;
+            var properties = body == null ? null : WorldReplication.Instance?.bodies.MapPropertiesFor(body);
+            if (properties == null && !LoadDistanceSystem.IsNpcNearAnyPlayer(pair.Value)) continue;
             NpcStateScratch scratch;
             if (!stateScratch.TryGetValue(pair.Key, out scratch))
             {
@@ -532,6 +568,8 @@ internal sealed class NpcReplication : MonoBehaviour
                     }
                 }
                 else state = new NpcSerializedState { Data = scratch.Stream.ToArray(), Breakdown = stateBreakdown };
+                if (properties != null)
+                    (mapProperties ??= new()).Add(((ushort)changed.Count, properties));
                 changed.Add(state);
 
                 if (stateChanged)
@@ -554,7 +592,7 @@ internal sealed class NpcReplication : MonoBehaviour
                 stateScratch.Remove(id);
             }
         }
-        if (!fullSnapshot && changed.Count == 0) return null;
+        if (!fullSnapshot && changed.Count == 0 && pendingAdvancedNpcRemovals.Count == 0) return null;
         using (var stream = new MemoryStream())
         using (var writer = new BinaryWriter(stream))
         {
@@ -567,6 +605,26 @@ internal sealed class NpcReplication : MonoBehaviour
                 writer.Write(state.Data);
                 AddWireBreakdown(state.Breakdown);
             }
+            ICollection<ulong> removals = fullSnapshot ? advancedNpcRemovals : pendingAdvancedNpcRemovals;
+            if (removals.Count != 0 || mapProperties != null)
+            {
+                writer.Write((ushort)removals.Count);
+                foreach (var id in removals) writer.Write(id);
+            }
+            if (mapProperties != null)
+            {
+                writer.Write((ushort)mapProperties.Count);
+                foreach (var property in mapProperties)
+                {
+                    var payload = new PacketWriter(48);
+                    property.Properties.Write(ref payload);
+                    var bytes = payload.ToArray();
+                    writer.Write(property.Index);
+                    writer.Write((byte)bytes.Length);
+                    writer.Write(bytes);
+                }
+            }
+            pendingAdvancedNpcRemovals.Clear();
             var compressStarted = MultiplayerPerformance.StartPhase();
             var packet = CompressSnapshot(stream.ToArray());
             MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.NpcCompress, compressStarted);
@@ -836,6 +894,8 @@ internal sealed class NpcReplication : MonoBehaviour
                 decodedStates.Clear();
                 var parseStarted = MultiplayerPerformance.StartPhase();
                 for (var index = 0; index < count; index++) decodedStates.Add(ReadState(reader));
+                var removals = ReadAdvancedNpcRemovals(reader);
+                ReadMapProperties(reader, decodedStates);
                 MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.NpcSnapshotParse, parseStarted);
                 receivedSequence = sequence;
                 lastStateCount = count;
@@ -843,12 +903,58 @@ internal sealed class NpcReplication : MonoBehaviour
                 receivedStatesWindow += count;
                 var applyStarted = MultiplayerPerformance.StartPhase();
                 ApplyStates(decodedStates, fullSnapshot);
+                foreach (var id in removals) RemoveAdvancedNpcProxy(ResolveWireId(id));
                 MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.NpcStateApply, applyStarted);
             }
         }
         catch (EndOfStreamException e) { GunsawMultiplayerPlugin.LogInfo("Dropped truncated NPC snapshot: " + e.Message); }
         catch (FormatException e) { GunsawMultiplayerPlugin.LogInfo("Dropped malformed NPC snapshot: " + e.Message); }
         catch (IOException e) { GunsawMultiplayerPlugin.LogInfo("Dropped unreadable NPC snapshot: " + e.Message); }
+        catch (InvalidDataException e) { GunsawMultiplayerPlugin.LogInfo("Dropped invalid NPC properties: " + e.Message); }
+    }
+
+    private static ulong[] ReadAdvancedNpcRemovals(BinaryReader reader)
+    {
+        if (reader.BaseStream.Position == reader.BaseStream.Length) return [];
+        var count = reader.ReadUInt16();
+        if (count > AdvancedSpawnedObject.MaxPerMap || reader.BaseStream.Length - reader.BaseStream.Position < count * sizeof(ulong))
+            throw new FormatException("Invalid NPC removals.");
+        var removals = new ulong[count];
+        for (var index = 0; index < count; index++) removals[index] = reader.ReadUInt64();
+        return removals;
+    }
+
+    private static void ReadMapProperties(BinaryReader reader, List<NpcState> states)
+    {
+        if (reader.BaseStream.Position == reader.BaseStream.Length) return;
+        var count = reader.ReadUInt16();
+        if (count == 0 || count > states.Count) throw new FormatException("Invalid NPC property count.");
+        var previous = -1;
+        for (var index = 0; index < count; index++)
+        {
+            var target = reader.ReadUInt16();
+            var length = reader.ReadByte();
+            if (target <= previous || target >= states.Count || length is < 2 or > 48)
+                throw new FormatException("Invalid NPC property entry.");
+            var payload = new PacketReader(reader.ReadBytes(length));
+            var properties = WorldBodyProperties.Read(ref payload);
+            if (payload.Remaining != 0 || properties.CrateHealth.HasValue)
+                throw new FormatException("Invalid NPC property payload.");
+            states[target].MapProperties = properties;
+            previous = target;
+        }
+        if (reader.BaseStream.Position != reader.BaseStream.Length) throw new FormatException("Trailing NPC properties.");
+    }
+
+    private void RemoveAdvancedNpcProxy(string id)
+    {
+        clientIdentities.Remove(id);
+        clientStateBuffers.Remove(id);
+        if (!clientNpcs.TryGetValue(id, out var proxy) || !proxy.NetworkCreated) return;
+        clientNpcs.Remove(id);
+        clientProxies.Remove(proxy);
+        if (!ReferenceEquals(proxy.Body, null)) clientBodies.Remove(proxy.Body);
+        RestoreProxy(proxy);
     }
 
     private NpcState ReadState(BinaryReader reader)
@@ -871,6 +977,7 @@ internal sealed class NpcReplication : MonoBehaviour
             clientStateBuffers[id] = state;
         }
         state.RootName = identity == null ? "" : identity.RootName;
+        state.MapProperties = null;
         state.CharacterName = identity == null ? "" : identity.CharacterName;
         state.SpeciesName = identity == null ? "" : identity.SpeciesName;
         state.Active = reader.ReadBoolean();
@@ -947,6 +1054,7 @@ internal sealed class NpcReplication : MonoBehaviour
             if (proxy.Root.activeSelf != state.Active) proxy.Root.SetActive(state.Active);
             if (!state.Active)
             {
+                ApplyMapProperties(proxy, state);
                 clientSkippedPoseWindow++;
                 continue;
             }
@@ -955,6 +1063,7 @@ internal sealed class NpcReplication : MonoBehaviour
             {
                 clientPoseCulledWindow++;
                 ApplyDistantState(proxy, state);
+                ApplyMapProperties(proxy, state);
                 continue;
             }
             try
@@ -962,6 +1071,7 @@ internal sealed class NpcReplication : MonoBehaviour
                 clientFullPoseWindow++;
                 var poseStarted = MultiplayerPerformance.StartPhase();
                 ApplyState(proxy, state);
+                ApplyMapProperties(proxy, state);
                 proxy.PoseCulled = false;
                 MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.NpcStatePose, poseStarted);
             }
@@ -974,6 +1084,12 @@ internal sealed class NpcReplication : MonoBehaviour
         if (fullSnapshot)
             foreach (var proxy in clientProxies)
                 if (!claimed.Contains(proxy) && proxy.Root != null && proxy.Root.activeSelf) proxy.Root.SetActive(false);
+    }
+
+    private static void ApplyMapProperties(NpcProxy proxy, NpcState state)
+    {
+        if (state.MapProperties != null && proxy.Body.rb != null)
+            WorldReplication.Instance?.bodies.ApplyMapProperties(proxy.Body.rb, state.MapProperties, activationTarget: proxy.Root);
     }
 
     private NpcProxy FindOrCreateProxy(NpcState state, HashSet<NpcProxy> claimed)
@@ -1021,16 +1137,17 @@ internal sealed class NpcReplication : MonoBehaviour
         var retryKey = state.RootName + "\n" + state.SpeciesName;
         float retryAt;
         if (prefabRetryAt.TryGetValue(retryKey, out retryAt) && Time.unscaledTime < retryAt) return null;
-        prefabRetryAt[retryKey] = Time.unscaledTime + 2f;
         var prefab = FindNpcPrefab(state);
         if (prefab == null)
         {
+            prefabRetryAt[retryKey] = Time.unscaledTime + 2f;
             return null;
         }
         var root = Instantiate(prefab, state.Body.Position, Quaternion.Euler(0f, 0f, state.Body.Rotation));
         var body = FindMatchingBody(root, state);
         if (body == null)
         {
+            prefabRetryAt[retryKey] = Time.unscaledTime + 2f;
             Destroy(root);
             return null;
         }
@@ -1453,7 +1570,10 @@ internal sealed class NpcReplication : MonoBehaviour
         if (amount > 0.001f)
         {
             ScoreboardSystem.RecordLocalDamageDealt(amount);
-            Instance.SendClientDamage(proxy.NetworkId, amount, critical);
+            var shooter = PlayerScript.player?.bodyScript;
+            var weapon = shooter != null ? NetworkAvatarManager.ActiveWeaponName(shooter) : "";
+            Instance.SendClientDamage(proxy.NetworkId, amount, critical,
+                AdvancedPlayerActionPacket.IsShortName(weapon) ? weapon : null);
         }
         return true;
     }
@@ -1474,10 +1594,11 @@ internal sealed class NpcReplication : MonoBehaviour
         return true;
     }
 
-    private void SendClientDamage(string id, float amount, bool critical)
+    private void SendClientDamage(string id, float amount, bool critical, string? weapon = null)
     {
         if (MultiplayerSession.IsHost) return;
-        MultiplayerSession.Send(new NpcDamagePacket(WireId(id), amount, critical, NetworkAvatarManager.IsRozaShot), 1);
+        MultiplayerSession.Send(new NpcDamagePacket(WireId(id), amount, critical, NetworkAvatarManager.IsRozaShot,
+            weapon, MultiplayerSession.CurrentSceneEpoch), 1);
     }
 
     internal static bool BlockClientWeaponDrop(BodyScript body)
@@ -1513,14 +1634,16 @@ internal sealed class NpcReplication : MonoBehaviour
 
     private void ApplyClientDamage(ushort peerId, NpcDamagePacket packet)
     {
+        if (packet.Weapon != null && packet.Epoch != MultiplayerSession.CurrentSceneEpoch) return;
         var id = ResolveWireId(packet.NpcId);
         var amount = Mathf.Clamp(packet.Amount, 0f, 1000f);
         BodyScript body;
-        if (amount <= 0f || !hostNpcs.TryGetValue(id, out body) || body == null || !body.isAlive) return;
+        if (!(amount > 0f) || !hostNpcs.TryGetValue(id, out body) || body == null || !body.isAlive) return;
         body.health -= amount;
         var source = NetworkAvatarManager.RemoteBodyForPeer(peerId);
         if (source != null) NetworkAvatarManager.RecordDamageSource(body, source);
         body.Damaged(packet.Critical);
+        if (source != null && packet.Weapon is string weapon) LogicTickService.PublishWeaponHit(peerId, body, weapon);
         if (packet.IsRozaShot && body.temporarySlowdown < 0.5f)
             body.temporarySlowdown = 0.5f;
     }
@@ -2014,6 +2137,8 @@ internal sealed class NpcReplication : MonoBehaviour
         decodedStates.Clear();
         clientBodies.Clear();
         clientProxies.Clear();
+        advancedNpcRemovals.Clear();
+        pendingAdvancedNpcRemovals.Clear();
         prefabRetryAt.Clear();
         receivedSequence = -1;
         nextSnapshot = 0f;
@@ -2057,6 +2182,7 @@ internal sealed class NpcReplication : MonoBehaviour
     private void RestoreProxy(NpcProxy proxy)
     {
         if (proxy == null || proxy.Root == null) return;
+        if (proxy.Body != null && proxy.Body.rb != null) WorldReplication.Instance?.bodies.RemoveMapProperties(proxy.Body.rb);
         if (proxy.NetworkCreated)
         {
             Destroy(proxy.Root);
@@ -2181,6 +2307,7 @@ internal sealed class NpcReplication : MonoBehaviour
         layout = new HostNpcLayout
         {
             Root = root,
+            MainBody = body.rb,
             AiControllers = root == null ? Array.Empty<AIScript>() : root.GetComponentsInChildren<AIScript>(true),
             SimulationBodies = root == null ? Array.Empty<Rigidbody2D>() : root.GetComponentsInChildren<Rigidbody2D>(true),
             DestroyOnDeath = body.destroyOnDeath ?? new List<GameObject>(),
@@ -2208,7 +2335,12 @@ internal sealed class NpcReplication : MonoBehaviour
     private void RemoveHostLayout(BodyScript body)
     {
         HostNpcLayout layout;
-        if (body != null && hostLayouts.TryGetValue(body, out layout)) layout.Dispose();
+        if (hostLayouts.TryGetValue(body, out layout))
+        {
+            if (!ReferenceEquals(layout.MainBody, null))
+                WorldReplication.Instance?.bodies.RemoveMapProperties(layout.MainBody);
+            layout.Dispose();
+        }
         hostLayouts.Remove(body);
     }
 
@@ -2746,6 +2878,8 @@ internal sealed class NpcReplication : MonoBehaviour
 
     private static string StableId(BodyScript body)
     {
+        var spawned = body.GetComponentInParent<AdvancedSpawnedObject>();
+        if (spawned != null && spawned.Entity == body) return "advanced/npc/" + spawned.SpawnId;
         var path = new StringBuilder(body.gameObject.scene.name);
         var hierarchy = new List<Transform>();
         for (var current = body.transform; current != null; current = current.parent) hierarchy.Add(current);
@@ -2788,6 +2922,7 @@ internal sealed class NpcReplication : MonoBehaviour
     private sealed class HostNpcLayout : IDisposable
     {
         public GameObject Root;
+        public Rigidbody2D? MainBody;
         public AIScript[] AiControllers = [];
         public Rigidbody2D[] SimulationBodies = [];
         public IList DestroyOnDeath = new ArrayList();
@@ -2916,6 +3051,7 @@ internal sealed class NpcReplication : MonoBehaviour
 
     private sealed class NpcState
     {
+        internal WorldBodyProperties? MapProperties;
         public string Id = "";
         public string RootName = "";
         public string CharacterName = "";

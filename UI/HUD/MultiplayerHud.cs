@@ -42,7 +42,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
     private float nextHostFpsSoundAt;
     private AudioSource warningAudioSource;
     private AudioSource chatMessageSound;
-    private GUIStyle? warningStyle;
+    private TMPro.TMP_Text? warningText;
     private string? lastHostedLobbyWarning;
     private TMP_SpriteAsset spriteAsset;
     private PlayerScript slowmoHudPlayer;
@@ -95,6 +95,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
 
     private void OnDisable()
     {
+        if (warningText != null) warningText.enabled = false;
         Camera.onPreCull -= ApplyCarryPoseBeforeRender;
         Camera.onPostRender -= RestoreCarryPoseAfterRender;
         RenderPipelineManager.beginCameraRendering -= ApplyCarryPoseBeforeRender;
@@ -247,6 +248,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
             if (NpcReplication.Instance != null) NpcReplication.Instance.DrawReplicationDebugOverlay();
         }
         nativeUi.Configure(this);
+        UpdateHostWarning();
     }
 
     private void UpdateChatCursor(bool visible)
@@ -383,27 +385,36 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         if (warningAudioSource.clip != null) warningAudioSource.PlayOneShot(warningAudioSource.clip, 0.65f);
     }
 
-    private void OnGUI()
+    private void UpdateHostWarning()
     {
         var warning = GunsawMultiplayerPlugin.Instance?.HostedLobbyWarning;
         var color = Color.red;
         if (warning == null)
         {
-            if (!MultiplayerSession.IsActive || MultiplayerSession.IsHost || !HostFpsWarningActive) return;
+            if (!MultiplayerSession.IsActive || MultiplayerSession.IsHost || !HostFpsWarningActive)
+            {
+                if (warningText != null) warningText.enabled = false;
+                return;
+            }
             warning = "The host cannot handle the load. Issues with props are inevitable.";
             if (hostFps >= 20) color = new Color(1f, 0.52f, 0f);
         }
 
-        warningStyle ??= new GUIStyle(GUI.skin.label)
+        if (warningText == null)
         {
-            alignment = TextAnchor.LowerRight,
-            fontSize = 16,
-            fontStyle = FontStyle.Bold,
-            wordWrap = true
-        };
-        warningStyle.normal.textColor = color;
+            var canvas = OverlayUi.Canvas(transform, "Host warning", 140);
+            var label = OverlayUi.Rect(canvas, "Warning");
+            label.anchorMin = label.anchorMax = Vector2.right;
+            label.pivot = Vector2.right;
+            label.anchoredPosition = new Vector2(-20, 20);
+            label.sizeDelta = new Vector2(550, 52);
+            warningText = OverlayUi.Text(label, "", 16, TMPro.TextAlignmentOptions.BottomRight);
+            warningText.fontStyle = TMPro.FontStyles.Bold;
+        }
+        warningText.enabled = true;
+        warningText.color = color;
         var icon = Mathf.FloorToInt(Time.unscaledTime * 2f) % 2 == 0 ? "[!]" : "[.]";
-        GUI.Label(new Rect(Screen.width - 570f, Screen.height - 72f, 550f, 52f), icon + " " + warning, warningStyle);
+        warningText.text = icon + " " + warning;
     }
 
     private void UpdateNetworkStatsWidget()

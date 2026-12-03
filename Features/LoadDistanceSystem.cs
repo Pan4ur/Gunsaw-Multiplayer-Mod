@@ -186,7 +186,7 @@ internal static class LoadDistanceSystem
             return;
         }
         
-        var near = IsNearAnyPlayer(body.position, WorldSleepDistanceSqr(body));
+        var near = LogicTickService.IsAdvancedJointBody(body) || IsNearAnyPlayer(body.position, WorldSleepDistanceSqr(body));
         worldNearPlayerStates[body] = near;
         SetSimulation(body, near);
     }
@@ -214,8 +214,9 @@ internal static class LoadDistanceSystem
         var tickTails = tick && ShouldTickNpcTails(body);
         npcTickStates[body] = tick;
         NpcReplication.GetSimulationComponents(body, out var aiControllers, out var simulationBodies);
+        var tickAi = tick && AdvancedLogicNpcMovement.AllowsAi(body);
         foreach (var ai in aiControllers)
-            if (ai != null && ai.body == body) ai.enabled = tick;
+            if (ai != null && ai.body == body) ai.enabled = tickAi;
         foreach (var rigidbody in simulationBodies)
             SetSimulation(rigidbody, tick && (tickTails || !IsNpcTailBody(body, rigidbody)));
     }
@@ -263,10 +264,26 @@ internal static class LoadDistanceSystem
         ApplyWorldBody(body);
         var active = body == null || !IsSimulationCulled(body);
         var sprite = unloader.GetComponent<SpriteRenderer>();
-        if (sprite != null) sprite.enabled = active;
+        if (sprite != null)
+            sprite.enabled = active && (body == null || WorldReplication.Instance?.bodies.MapPropertiesFor(body)?.Visible != false);
         var crate = unloader.GetComponent<CrateScript>();
         if (crate != null) crate.enabled = active;
         return true;
+    }
+
+    internal static void ApplyClientObjectUnloader(ObjectUnloader unloader)
+    {
+        if (!MultiplayerSession.IsConnected || MultiplayerSession.IsHost || unloader == null) return;
+        var replication = WorldReplication.Instance?.bodies;
+        var body = unloader.GetComponent<Rigidbody2D>();
+        if (replication == null || body == null) return;
+        if (replication.authoritativeStates.TryGetValue(body, out var state) && !state.simulated)
+            body.simulated = false;
+        if (replication.MapPropertiesFor(body)?.Visible == false)
+        {
+            var sprite = unloader.GetComponent<SpriteRenderer>();
+            if (sprite != null) sprite.enabled = false;
+        }
     }
 
     private static void RefreshSimulation()
@@ -389,6 +406,18 @@ internal static class LoadDistanceSystem
         }
         if (!savedSimulationStates.ContainsKey(body)) savedSimulationStates[body] = body.simulated;
         body.simulated = false;
+    }
+
+    internal static void WakeForMapAction(Rigidbody2D body) => SetSimulation(body, true);
+
+    internal static void SetMapSimulation(Rigidbody2D body, bool enabled)
+    {
+        if (savedSimulationStates.ContainsKey(body))
+        {
+            savedSimulationStates[body] = enabled;
+            return;
+        }
+        body.simulated = enabled;
     }
 
     private static void RestoreSimulation()

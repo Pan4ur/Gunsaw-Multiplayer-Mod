@@ -350,8 +350,11 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
         internal Vector2 Up;
         internal string WeaponSprite = "";
         internal Rigidbody2D HitRigidbody;
+        internal LimbScript? DamageLimb;
+        internal float? LocalHealthBeforeDamage;
         internal Vector2 HitImpulse;
         internal readonly List<PlayerWound> Wounds = new();
+        internal List<(ushort Target, PlayerDamagePacket Damage)>? ControlledHits;
         internal readonly List<Collider2D> DisabledColliders = new();
         internal readonly Dictionary<ushort, Queue<float>> PendingBaseDamage = new();
         internal readonly Dictionary<ushort, Queue<LimbScript>> PendingBodyColliderHits = new();
@@ -399,7 +402,7 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
         foreach (var projectileCollider in projectile.GetComponentsInChildren<Collider2D>(true))
         foreach (var replica in replicas.Values)
         {
-            if (replica == null || (PvpEnabled && !TeamSystem.Same(LocalPeerId, replica.remotePeerId)))
+            if (replica == null || (PvpEnabled && !TeamSystem.BlocksFriendlyDamage(LocalPeerId, replica.remotePeerId)))
                 continue;
             
             foreach (var remoteCollider in replica.remoteColliderTriggers.Keys)
@@ -428,8 +431,10 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
                 shooter.GetComponentInParent<NetworkReplica>() == null;
             if (!completed || state == null || state.Weapon == null || shooter == null ||
                 (!localPlayerShot && !hostNpcShot) ||
-                !CustomWeaponsCompatibility.DidFireWeapon(state.Weapon, state.AmmoBefore, state.CooldownBefore) ||
-                !IsConnected) return;
+                !CustomWeaponsCompatibility.DidFireWeapon(state.Weapon, state.AmmoBefore, state.CooldownBefore)) return;
+            if (localPlayerShot && LogicTickService.CanSimulate)
+                LogicTickService.PublishWeaponActivity(LocalPeerId, "WEAPONFIRED", state.Weapon.stats?.name ?? "", state.Origin);
+            if (!IsConnected) return;
             var targetPeers = new List<ushort>();
             foreach (var wound in state.Wounds)
                 if (wound.TargetPeerId != 0 && !targetPeers.Contains(wound.TargetPeerId))
@@ -437,8 +442,11 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
             
             Send(new ShotVisualPacket(state.Origin.x, state.Origin.y, state.Direction.x, state.Direction.y, state.Up.x, state.Up.y,
                 state.WeaponSprite, hostNpcShot, [.. targetPeers], state.SpreadSeed, [..state.ShotDirections], []));
-            foreach (var wound in state.Wounds)
-                SendRemotePlayerWound(wound, wound.BaseDamage > 20f || wound.Critical, shooter);
+            if (LogicTickService.NeedsHitControl)
+                SubmitControlledShots(state, shooter);
+            else
+                foreach (var wound in state.Wounds)
+                    SendRemotePlayerWound(wound, wound.BaseDamage > 20f || wound.Critical, shooter);
         }
         finally { EndWeaponShot(state); }
     }
@@ -472,12 +480,20 @@ weapon != activeShotState.Weapon) return;
         });
     }
 
+    internal static void ObserveLocalWeaponHit(BodyScript victim)
+    {
+        if (!LogicTickService.CanSimulate || victim == null || IsRemoteReplicaBody(victim)) return;
+        var weapon = activeShotState?.Weapon;
+        if (weapon == null || weapon.body == null || weapon.body != PlayerScript.player?.bodyScript || weapon.stats == null) return;
+        LogicTickService.PublishWeaponHit(LocalPeerId, victim, weapon.stats.name);
+    }
+
     private static void SendRemotePlayerWound(
         PlayerWound wound,
         bool createScreenCrack, BodyScript source)
     {
         var target = RemoteBodyForPeer(wound.TargetPeerId);
-        if (PropHuntSystem.FriendlyHunters(PeerIdOfBody(source), wound.TargetPeerId)) return;
+        if (TeamSystem.BlocksFriendlyDamage(PeerIdOfBody(source), wound.TargetPeerId)) return;
         if (source != null && source.isPlayer && NoPvpZoneRuntime.Protects(target, wound.TargetPeerId)) return;
         var type = IsHost
             ? PacketType.PlayerDamage
@@ -495,7 +511,7 @@ weapon != activeShotState.Weapon) return;
                 wound.WoundSprite,
                 wound.HasSplash,
                 createScreenCrack,
-                wound.BaseDamage,
+                AdvancedLogicOwnerModifiers.OutgoingDamage(source, wound.BaseDamage),
                 wound.BodyColliderHit,
                 wound.IsRozaShot,
                 source != null && source.isPlayer,
@@ -506,6 +522,105 @@ weapon != activeShotState.Weapon) return;
             wound.TargetPeerId
         );
     }
+
+    private static void SubmitControlledShots(ShotState shot, BodyScript source)
+    {
+        if (shot.ControlledHits == null) return;
+        foreach (var hit in shot.ControlledHits)
+        {
+            PlayerDamagePacket? effect = null;
+            var index = shot.Wounds.FindIndex(wound => wound.TargetPeerId == hit.Target && wound.LimbIndex == hit.Damage.LimbIndex);
+            if (index >= 0)
+            {
+                var wound = shot.Wounds[index];
+                shot.Wounds.RemoveAt(index);
+                effect = PlayerDamagePacket.Wound(wound.LimbIndex, wound.LocalPoint.x, wound.LocalPoint.y, wound.Direction.x,
+                    wound.Direction.y, wound.WeaponSprite, wound.WoundSprite, wound.HasSplash, wound.BaseDamage > 20f || wound.Critical,
+                    AdvancedLogicOwnerModifiers.OutgoingDamage(source, wound.BaseDamage), wound.BodyColliderHit, wound.IsRozaShot,
+                    hit.Damage.HasPlayerSource, hit.Damage.SourcePeerId, wound.HitImpulse.x, wound.HitImpulse.y);
+            }
+            SubmitControlledHit(hit.Target, hit.Damage, effect);
+        }
+    }
+
+    private static void SubmitControlledHit(ushort target, PlayerDamagePacket damage, PlayerDamagePacket? wound = null)
+    {
+        if (!TryGetPeerSession(target, out _, out var session)) return;
+        var hit = new ControlledHitPacket(CurrentSceneEpoch, target, session, damage, wound);
+        if (IsHost) HandleControlledHit(damage.SourcePeerId, hit, fromNetwork: false);
+        else Send(hit, HostPeerId);
+    }
+
+    private static void PumpControlledHits()
+    {
+        for (var index = 0; index < 64 && TryTakeControlledHit(out var sender, out var hit); index++)
+        {
+            if (IsHost) HandleControlledHit(sender, hit, fromNetwork: true);
+            else if (sender == HostPeerId && hit.Target == LocalPeerId && hit.TargetSession == LocalSessionSequence &&
+                PlayerScript.player?.bodyScript is BodyScript body && body != null &&
+                LogicTickService.IsLoadedMapEpoch(hit.Epoch, body.gameObject.scene.handle))
+            {
+                if (LogicTickService.NeedsDeathControl) AdvancedLogicControlledDeath.ReceiveHit(body, hit);
+                else ApplyControlledDamage(body, hit.Damage, hit.Wound);
+            }
+        }
+    }
+
+    private static void HandleControlledHit(ushort sender, ControlledHitPacket hit, bool fromNetwork)
+    {
+        if (!LogicTickService.NeedsHitControl || hit.Epoch != CurrentSceneEpoch || sender == hit.Target ||
+            fromNetwork && (!PvpEnabled || sender == 0 || !TryGetPeerSession(sender, out _, out _))) return;
+        var local = hit.Target == LocalPeerId;
+        if (!local && !CanReceivePeerState(hit.Target, hit.TargetSession)) return;
+        var body = local ? PlayerScript.player?.bodyScript : RemoteBodyForPeer(hit.Target);
+        var source = fromNetwork ? RemoteBodyForPeer(sender) : null;
+        if (body == null || !body.isAlive || !LogicTickService.IsLoadedMapEpoch(hit.Epoch, body.gameObject.scene.handle) ||
+            fromNetwork && (source == null || source.gameObject.scene != body.gameObject.scene) ||
+            KartPassengers.IsProtectedPassenger(body) || PropHuntSystem.IsProtectedHunter(body) ||
+            sender != 0 && (!PvpEnabled || TeamSystem.BlocksFriendlyDamage(sender, hit.Target) || NoPvpZoneRuntime.Protects(body, hit.Target))) return;
+        var amount = hit.Damage.Amount;
+        if (!LogicTickService.AdjustGameplayDamage(hit.Target, body, ref amount)) return;
+        var damage = PlayerDamagePacket.Damage(amount, hit.Damage.Critical, sender != 0, sender,
+            fromNetwork ? MultiplayerSession.PlayerName(sender) : hit.Damage.SourceName, hit.Damage.SourceWeapon, hit.Damage.LimbIndex);
+        var wound = hit.Wound is PlayerDamagePacket effect ? ScaleControlledWound(effect, amount / hit.Damage.Amount, sender) : (PlayerDamagePacket?)null;
+        if (local) ApplyControlledDamage(body, damage, wound);
+        else
+        {
+            var hitId = LogicTickService.NeedsDeathControl && ReplicaForBody(body) is NetworkAvatarReplication replica
+                ? AdvancedLogicControlledDeath.Issue(replica, hit.Epoch) : 0;
+            Send(new ControlledHitPacket(hit.Epoch, hit.Target, hit.TargetSession, damage, wound, hitId), hit.Target, targetSession: hit.TargetSession);
+        }
+    }
+
+    private static PlayerDamagePacket ScaleControlledWound(PlayerDamagePacket wound, float ratio, ushort sender) =>
+        PlayerDamagePacket.Wound(wound.LimbIndex, wound.LocalPointX, wound.LocalPointY, wound.DirectionX, wound.DirectionY,
+            wound.WeaponSprite, wound.WoundSprite, wound.HasSplash, wound.CreateScreenCrack,
+            Mathf.Min(AdvancedPlayerActionPacket.MaxHealthAmount, wound.BaseDamage * ratio), wound.BodyColliderHit,
+            wound.IsRozaShot, sender != 0, sender, wound.HitKnockbackX, wound.HitKnockbackY);
+
+    internal static void ApplyControlledDamage(BodyScript body, PlayerDamagePacket damage, PlayerDamagePacket? wound)
+    {
+        var wasAlive = body.isAlive;
+        var before = body.health;
+        ApplyPlayerDamage(body, damage, allowDeathTrigger: false, beforeApply: () => RecordNetworkPlayerDamageSource(body, damage),
+            evaluateMapDamage: false);
+        if (body.health < before && wound is PlayerDamagePacket effect) ApplyNetworkWound(body, effect, wasAlive);
+    }
+
+    internal static bool WouldControlledHitKill(BodyScript body, PlayerDamagePacket packet)
+    {
+        if (Time.unscaledTime < localRespawnProtectionUntil || PropHuntSystem.IsProtectedHunter(body) ||
+            KartPassengers.IsProtectedPassenger(body) || !PlayerDamageSourceAllowed(body, packet)) return false;
+        var amount = EffectivePlayerDamage(body, packet.Amount);
+        return amount > 0 && amount >= body.health;
+    }
+
+    private static bool PlayerDamageSourceAllowed(BodyScript body, PlayerDamagePacket packet) =>
+        !packet.HasPlayerSource || !TeamSystem.BlocksFriendlyDamage(packet.SourcePeerId, LocalPeerId) &&
+        (packet.SourcePeerId == LocalPeerId || !NoPvpZoneRuntime.Protects(body, LocalPeerId));
+
+    private static float EffectivePlayerDamage(BodyScript body, float amount) =>
+        LobbyHealthRule.ClampDamage(body, AdvancedLogicOwnerModifiers.IncomingDamage(body, amount));
 
     private static uint PlayerSoundId(string value)
     {
@@ -567,7 +682,7 @@ weapon != activeShotState.Weapon) return;
         foreach (var replica in NetworkAvatarManager.replicas.Values)
             if (replica != null && replica.remoteBody != null && replica.remoteBody.isAlive)
             {
-                if (PvpEnabled && !TeamSystem.Same(LocalPeerId, replica.remotePeerId) &&
+                if (PvpEnabled && !TeamSystem.BlocksFriendlyDamage(LocalPeerId, replica.remotePeerId) &&
                     !NoPvpZoneRuntime.Protects(replica.remoteBody, replica.remotePeerId))
                     continue;
                 foreach (var collider in replica.remoteColliderTriggers.Keys)
@@ -591,7 +706,7 @@ weapon != activeShotState.Weapon) return;
         foreach (var replica in NetworkAvatarManager.replicas.Values)
             if (replica != null)
             {
-                if (PvpEnabled && !TeamSystem.Same(LocalPeerId, replica.remotePeerId) &&
+                if (PvpEnabled && !TeamSystem.BlocksFriendlyDamage(LocalPeerId, replica.remotePeerId) &&
                     !NoPvpZoneRuntime.Protects(replica.remoteBody, replica.remotePeerId))
                     continue;
                 foreach (var collider in replica.remoteColliderTriggers.Keys)
@@ -783,7 +898,7 @@ weapon != activeShotState.Weapon) return;
         var pl = PlayerScript.player;
         var other = currentShooter;
         if (pl == null || pl.bodyScript == null || other == null || !other.isPlayer || other == pl.bodyScript 
-            || PvpEnabled && !TeamSystem.IsTeammate(other) &&
+            || PvpEnabled && !TeamSystem.BlocksFriendlyDamage(PeerIdOfBody(other), LocalPeerId) &&
             !NoPvpZoneRuntime.Protects(pl.bodyScript, LocalPeerId))
             return targets;
 
@@ -1002,17 +1117,24 @@ weapon != activeShotState.Weapon) return;
     {
         if (body == null || IsHost)
             return;
+        if (packet.SceneEpoch is int epoch && (!body.isAlive || !LogicTickService.IsLoadedMapEpoch(epoch, body.gameObject.scene.handle)))
+            return;
         
         var position = new Vector2(packet.PositionX, packet.PositionY);
         if (!NetworkAvatarUtilities.IsFinite(position.x) || !NetworkAvatarUtilities.IsFinite(position.y))
             return;
-        
-        body.transform.position = position;
-        if (packet.ResetVelocity)
+        TeleportOwnedBody(body, position, packet.ResetVelocity, showEffects: true);
+    }
+
+    internal static void TeleportOwnedBody(BodyScript body, Vector2 position, bool resetVelocity, bool showEffects)
+    {
+        AdvancedLogicUnityWorld.SetCharacterPosition(body, position);
+        if (resetVelocity)
             ChatCommandSystem.ResetTeleportVelocity(body);
      
         if (CameraFollow.cam != null) 
             CameraFollow.cam.CenterToPlayer();
+        if (!showEffects) return;
       
         if (ScreenFXManager.main != null) 
             ScreenFXManager.main.Teleported();
@@ -1259,7 +1381,7 @@ weapon != activeShotState.Weapon) return;
 
         body.health = replica.lastRemoteHealth;
         body.isAlive = replica.lastRemoteAlive;
-        if (amount > 0.001f) RouteRemotePlayerDamage(replica, amount, critical);
+        if (amount > 0.001f) RouteRemotePlayerDamage(replica, amount, critical, LimbIndex(body, activeShotState?.DamageLimb));
         return true;
     }
 
@@ -1313,16 +1435,13 @@ weapon != activeShotState.Weapon) return;
         return damage;
     }
 
-    private static void RouteRemotePlayerDamage(NetworkAvatarReplication replica, float amount, bool critical)
+    private static void RouteRemotePlayerDamage(NetworkAvatarReplication replica, float amount, bool critical, short limb = -1)
     {
-        if (ShouldCancelExplosionDamage() || PropHuntSystem.FriendlyHunters(PeerIdOfBody(currentShooter), replica.remotePeerId))
+        if (ShouldCancelExplosionDamage() || TeamSystem.BlocksFriendlyDamage(PeerIdOfBody(currentShooter), replica.remotePeerId))
             return;
 
         if (replica != null)
         {
-            if (TeamSystem.Same(LocalPeerId, replica.remotePeerId))
-                return;
-       
             if (currentShooter != null && currentShooter.isPlayer && currentShooter != replica.remoteBody &&
                 NoPvpZoneRuntime.Protects(replica.remoteBody, replica.remotePeerId)) return;
 
@@ -1330,13 +1449,27 @@ weapon != activeShotState.Weapon) return;
                 return;   
         }
         
+        amount = AdvancedLogicOwnerModifiers.OutgoingDamage(currentShooter, amount);
+        if (amount <= 0f) return;
         if (PvpEnabled && currentShooter == PlayerScript.player?.bodyScript)
             ScoreboardSystem.RecordLocalPvpHit(amount, critical);
+        if (LogicTickService.NeedsHitControl)
+        {
+            if (currentShooter != null && currentShooter.isPlayer && !PvpEnabled) return;
+            if (!IsHost && currentShooter != PlayerScript.player?.bodyScript) return;
+            var source = PeerIdOfBody(currentShooter);
+            var damage = PlayerDamagePacket.Damage(amount, critical, source != 0, source, DamageSourceName(currentShooter),
+                ActiveWeaponName(currentShooter), limb);
+            if (activeShotState is { Weapon: not null } shot && limb >= 0)
+                (shot.ControlledHits ??= []).Add((replica.remotePeerId, damage));
+            else SubmitControlledHit(replica.remotePeerId, damage);
+            return;
+        }
         
         if (IsHost)
         {
             if (currentShooter == null || !currentShooter.isPlayer || PvpEnabled)
-                SendRemotePlayerDamage(replica.remotePeerId, amount, critical, currentShooter);
+                SendRemotePlayerDamage(replica.remotePeerId, amount, critical, currentShooter, limb);
             
             return;
         }
@@ -1347,7 +1480,7 @@ weapon != activeShotState.Weapon) return;
         var localPlayer = PlayerScript.player;
 
         if (localPlayer == null || currentShooter != localPlayer.bodyScript) return;
-        Send(new PvpDamagePacket(amount, critical), replica.remotePeerId);
+        Send(new PvpDamagePacket(amount, critical, ActiveWeaponName(currentShooter), limb), replica.remotePeerId);
     }
 
     internal static bool IsRozaShot => activeShotState?.Weapon != null && activeShotState.Weapon.isRoza;
@@ -1355,11 +1488,11 @@ weapon != activeShotState.Weapon) return;
     internal static bool ShouldCancelExplosionDamage() =>
         !IsHost && activeShotState?.IsExplosion == true && PlayerScript.player != null && currentShooter == PlayerScript.player.bodyScript;
 
-    private static void SendRemotePlayerDamage(ushort targetPeerId, float amount, bool critical, BodyScript source)
+    private static void SendRemotePlayerDamage(ushort targetPeerId, float amount, bool critical, BodyScript source, short limb = -1)
     {
         if (IsHost)
             Send(PlayerDamagePacket.Damage(amount, critical, source != null && source.isPlayer,
-                PeerIdOfBody(source), DamageSourceName(source), DamageWeapon(source)), targetPeerId);
+                PeerIdOfBody(source), DamageSourceName(source), ActiveWeaponName(source), limb), targetPeerId);
     }
 
     public static ushort PeerIdOfBody(BodyScript body)
@@ -1397,13 +1530,49 @@ weapon != activeShotState.Weapon) return;
         return source.gameObject == null ? "Bot" : source.gameObject.name.Replace("(Clone)", "").Trim();
     }
 
-    private static string DamageWeapon(BodyScript source)
+    internal static short LimbIndex(BodyScript body, LimbScript? limb)
     {
-        var weapon = ActiveWeaponName(source);
-        return string.IsNullOrEmpty(weapon) ? WeaponName(source == null ? null : source.weapon) : weapon;
+        var index = limb != null && limb.body == body ? body.limbs?.IndexOf(limb) ?? -1 : -1;
+        return index >= 0 && index <= short.MaxValue ? (short)index : (short)-1;
     }
 
-    internal static void ApplyPlayerDamage(BodyScript body, PlayerDamagePacket playerDamage)
+    internal static void SetShotHealth(BodyScript body, float value)
+    {
+        if (activeShotState is ShotState state && body == PlayerScript.player?.bodyScript &&
+            body.isAlive && value < body.health)
+            state.LocalHealthBeforeDamage ??= body.health;
+        body.health = value;
+    }
+
+    internal static void ReportShotDamage(BodyScript body, LimbScript limb)
+    {
+        var state = activeShotState;
+        if (state == null)
+        {
+            body.Damaged(limb.isCritical);
+            return;
+        }
+        var previousLimb = state.DamageLimb;
+        state.DamageLimb = limb;
+        try { body.Damaged(limb.isCritical); }
+        finally
+        {
+            state.DamageLimb = previousLimb;
+            if (body == PlayerScript.player?.bodyScript) state.LocalHealthBeforeDamage = null;
+        }
+    }
+
+    internal static void RecordLocalShotDamage(BodyScript body)
+    {
+        if (body != PlayerScript.player?.bodyScript || !body.isAlive ||
+            activeShotState is not { LocalHealthBeforeDamage: float before, DamageLimb: LimbScript limb } ||
+            limb.body != body || currentShooter == null || applyingNetworkPlayerDamage) return;
+        LocalPlayerReplication.Instance?.RecordDamage(body, before, PeerIdOfBody(currentShooter),
+            DamageSourceName(currentShooter), ActiveWeaponName(currentShooter), LimbIndex(body, limb));
+    }
+
+    internal static void ApplyPlayerDamage(BodyScript body, PlayerDamagePacket playerDamage, bool allowDeathTrigger = true,
+        Action? beforeApply = null, ushort scriptedSource = 0, bool evaluateMapDamage = true, bool evaluateMapDeath = true)
     {
         if (body == null)
             return;
@@ -1411,13 +1580,15 @@ weapon != activeShotState.Weapon) return;
         if (PropHuntSystem.IsProtectedHunter(body))
             return;
             
-        if (playerDamage.HasPlayerSource && PropHuntSystem.FriendlyHunters(playerDamage.SourcePeerId, LocalPeerId)) return;
-        if (playerDamage.HasPlayerSource && playerDamage.SourcePeerId != LocalPeerId &&
-            NoPvpZoneRuntime.Protects(body, LocalPeerId)) return;
-        if (playerDamage.Effect == PlayerDamageEffect.Damage &&
+        if (!PlayerDamageSourceAllowed(body, playerDamage)) return;
+        if (allowDeathTrigger && playerDamage.Effect == PlayerDamageEffect.Damage &&
             playerDamage.Amount == PlayerDamagePacket.TriggerDeathDamage)
         {
-            if (body.isAlive) body.Death();
+            if (body.isAlive && (!evaluateMapDeath || LogicTickService.AllowGameplayDeath(LocalPeerId, body)))
+            {
+                beforeApply?.Invoke();
+                body.Death();
+            }
             return;
         }
         if (KartPassengers.IsProtectedPassenger(body))
@@ -1425,7 +1596,12 @@ weapon != activeShotState.Weapon) return;
             return;
         }
 
-        var amount = LobbyHealthRule.ClampDamage(body, playerDamage.Amount);
+        if (AdvancedLogicOwnerModifiers.IncomingDamage(body, 1f) == 0f) return;
+        var amount = EffectivePlayerDamage(body, playerDamage.Amount);
+        if (evaluateMapDamage && amount > 0 && body.isAlive && Time.unscaledTime >= localRespawnProtectionUntil &&
+            !LogicTickService.AdjustGameplayDamage(LocalPeerId, body, ref amount)) return;
+        if (evaluateMapDeath && amount > 0 && amount >= body.health && body.isAlive && Time.unscaledTime >= localRespawnProtectionUntil &&
+            !LogicTickService.AllowGameplayDeath(LocalPeerId, body)) return;
         var critical = playerDamage.Critical;
         var effectType = playerDamage.Effect;
 
@@ -1442,12 +1618,19 @@ weapon != activeShotState.Weapon) return;
         MusicManager.main.intensity += amount * 0.5f;
         if (Time.unscaledTime < localRespawnProtectionUntil) return;
 
-        if (amount > 0f && body.isAlive)
+        var wasAlive = body.isAlive;
+        if (amount > 0f && wasAlive)
         {
+            beforeApply?.Invoke();
+            var before = body.health;
             var appliedAmount = Mathf.Min(amount, Mathf.Max(0f, body.health));
             body.health -= amount;
             if (body == PlayerScript.player?.bodyScript)
             {
+                var attacker = scriptedSource != 0 ? scriptedSource : playerDamage.SourcePeerId;
+                var attackerName = attacker != 0 ? MultiplayerSession.PlayerName(attacker) : playerDamage.SourceName;
+                LocalPlayerReplication.Instance?.RecordDamage(body, before, attacker, attackerName, playerDamage.SourceWeapon,
+                    playerDamage.Effect == PlayerDamageEffect.Damage ? playerDamage.LimbIndex : (short)-1);
                 ScoreboardSystem.RecordLocalDamageReceived(appliedAmount);
                 if (MissionManager.main != null)
                     MissionManager.main.damageReceived += appliedAmount;
@@ -1465,10 +1648,10 @@ weapon != activeShotState.Weapon) return;
             finally { applyingNetworkPlayerDamage = false; }
         }
 
-        if (effectType == PlayerDamageEffect.Wound) ApplyNetworkWound(body, playerDamage);
+        if (effectType == PlayerDamageEffect.Wound) ApplyNetworkWound(body, playerDamage, wasAlive);
     }
 
-    private static void ApplyNetworkWound(BodyScript body, PlayerDamagePacket packet)
+    private static void ApplyNetworkWound(BodyScript body, PlayerDamagePacket packet, bool wasAlive)
     {
         var localPlayer = PlayerScript.player;
 
@@ -1483,7 +1666,7 @@ weapon != activeShotState.Weapon) return;
         var hasSplash = packet.HasSplash;
         var createScreenCrack = packet.CreateScreenCrack;
         var limbs = body.limbs ?? [];
-        float baseDamage = LobbyHealthRule.ClampDamage(body, packet.BaseDamage);
+        float baseDamage = LobbyHealthRule.ClampDamage(body, AdvancedLogicOwnerModifiers.IncomingDamage(body, packet.BaseDamage));
 
         if (limbIndex >= 0 && limbIndex < limbs.Count)
         {
@@ -1558,6 +1741,17 @@ weapon != activeShotState.Weapon) return;
 
                 if (sourceObject != null) Destroy(sourceObject);
 
+                if (baseDamage > 0 && wasAlive && packet.HasPlayerSource && packet.SourcePeerId != 0
+                    && AdvancedPlayerActionPacket.IsShortName(preset.name))
+                {
+                    if (IsHost) LogicTickService.PublishWeaponHit(packet.SourcePeerId, body, preset.name);
+                    else if (IsConnected)
+                    {
+                        try { Send(new ReloadEffectPacket(preset.name, AdvancedWeaponActivity.Hit, packet.SourcePeerId, CurrentSceneEpoch), HostPeerId); }
+                        catch (IOException) { }
+                    }
+                }
+
                 if (createScreenCrack && CameraFollow.cam != null)
                     CameraFollow.cam.CreateScreenCrack();
             }
@@ -1622,11 +1816,18 @@ weapon != activeShotState.Weapon) return;
     
     internal static void ApplyPvpDamage(BodyScript body, ushort senderId, PlayerDamagePacket packet)
     {
-        if (!PvpEnabled || body == null || TeamSystem.Same(LocalPeerId, senderId) ||
+        if (LogicTickService.NeedsHitControl || !PvpEnabled || body == null || TeamSystem.BlocksFriendlyDamage(senderId, LocalPeerId) ||
             NoPvpZoneRuntime.Protects(body, LocalPeerId)) return;
         var source = senderId == LocalPeerId ? body : NetworkAvatarManager.RemoteBodyForPeer(senderId);
-        RecordDamageSource(body, source);
-        ApplyPlayerDamage(body, packet);
+        var exactWeapon = AdvancedPlayerActionPacket.IsShortName(packet.SourceWeapon) ? packet.SourceWeapon : null;
+        RecordDamageSource(body, source, exactWeapon);
+        if (packet.Effect != PlayerDamageEffect.Damage)
+        {
+            ApplyPlayerDamage(body, packet);
+            return;
+        }
+        ApplyPlayerDamage(body, PlayerDamagePacket.Damage(packet.Amount, packet.Critical,
+            sourcePeerId: senderId, sourceWeapon: exactWeapon ?? "", limbIndex: packet.LimbIndex));
     }
 
     internal static void ClearReplicaBloodEffects(BodyScript body)
@@ -1725,11 +1926,11 @@ weapon != activeShotState.Weapon) return;
         CameraFollow.cam.CreateBloodSplat(victim.transform.position, victim.bloodColor);
     }
 
-    internal static void RecordDamageSource(BodyScript victim, BodyScript source)
+    internal static void RecordDamageSource(BodyScript victim, BodyScript? source, string? weapon = null)
     {
         if (victim == null) return;
         if (victim.isAlive) announcedDeaths.Remove(victim.GetInstanceID());
-        if (source != null && source != victim) SetDamageSource(victim, source, WeaponName(source.weapon));
+        if (source != null && source != victim) SetDamageSource(victim, source, weapon ?? WeaponName(source.weapon));
     }
 
     internal static void RecordGrabSource(BodyScript victim, BodyScript source)
@@ -2168,6 +2369,37 @@ weapon != activeShotState.Weapon) return;
 
     }
 
+    private static void PumpWeaponActivity()
+    {
+        while (TryTakeShotVisual(out var peer, out var shot))
+        {
+            if (IsHost && !shot.IsNpcShot)
+            {
+                var position = new Vector2(shot.OriginX, shot.OriginY);
+                NpcReplication.AlertForRemoteShot(peer, position);
+                LogicTickService.PublishWeaponActivity(peer, "WEAPONFIRED", shot.WeaponSprite, position);
+            }
+            GetOrCreateReplica(peer)?.PlayRemoteShot(shot);
+        }
+
+        while (TryTakeReloadEffect(out var peer, out var reload))
+        {
+            if (reload.ActivityWeapon is string weapon)
+            {
+                if (!IsHost) continue;
+                if (reload.Activity == AdvancedWeaponActivity.Hit)
+                {
+                    if (reload.Epoch == CurrentSceneEpoch && PvpEnabled && reload.Attacker != peer
+                        && !TeamSystem.BlocksFriendlyDamage(reload.Attacker, peer)
+                        && RemoteBodyForPeer(peer) is BodyScript victim && victim != null && !NoPvpZoneRuntime.Protects(victim, peer))
+                        LogicTickService.PublishWeaponHit(reload.Attacker, victim, weapon);
+                }
+                else LogicTickService.PublishWeaponActivity(peer, ReloadEffectPacket.Operation(reload.Activity), weapon);
+            }
+            else GetOrCreateReplica(peer)?.PlayRemoteReloadEffect(reload);
+        }
+    }
+
     private void Update()
     {
         var performanceStarted = MultiplayerPerformance.Start();
@@ -2191,9 +2423,13 @@ weapon != activeShotState.Weapon) return;
                 SendLocalIdentity(local, LocalPlayerReplication.SelectedCharacterPrefab);
                 return;
             }
+            PumpControlledHits();
             var player = PlayerScript.player;
             if (player == null || player.bodyScript == null)
+            {
+                if (IsHost) PumpWeaponActivity();
                 return;
+            }
             localPlayerInstance = player;
             localGlobalBody = PlayerScript.globalBody == null
                 ? player.bodyScript.transform
@@ -2237,6 +2473,8 @@ weapon != activeShotState.Weapon) return;
             PlayerDamagePacket playerDamage;
             while (TryTakePlayerDamage(out senderId, out playerDamage))
             {
+                if (playerDamage.HasPlayerSource && TeamSystem.BlocksFriendlyDamage(playerDamage.SourcePeerId, LocalPeerId))
+                    continue;
                 if (playerDamage.HasPlayerSource)
                     RecordNetworkPlayerDamageSource(player.bodyScript, playerDamage);
                 else
@@ -2247,21 +2485,7 @@ weapon != activeShotState.Weapon) return;
             while (TryTakePvpDamage(out senderId, out var pvpDamage))
                 ApplyPvpDamage(player.bodyScript, senderId, pvpDamage);
             
-            while (TryTakeShotVisual(out senderId, out var shotVisual))
-            {
-                if (IsHost && !shotVisual.IsNpcShot)
-                    NpcReplication.AlertForRemoteShot(senderId, new Vector2(shotVisual.OriginX, shotVisual.OriginY));
-                var shooter = GetOrCreateReplica(senderId);
-                if (shooter != null)
-                    shooter.PlayRemoteShot(shotVisual);
-            }
-
-            while (TryTakeReloadEffect(out senderId, out var reloadEffect))
-            {
-                var reloader = NetworkAvatarManager.GetOrCreateReplica(senderId);
-                if (reloader != null)
-                    reloader.PlayRemoteReloadEffect(reloadEffect);
-            }
+            PumpWeaponActivity();
 
             while (TryTakePlayerSound(out senderId, out var playerSound))
             {

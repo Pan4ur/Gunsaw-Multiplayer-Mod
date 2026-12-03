@@ -8,7 +8,8 @@ internal sealed class ScreenMessageOverlay
     private TMP_Text text;
     private Image background;
 
-    internal void Show(string message, float opacity = 0.75f, Vector2? position = null, float fontSize = 48f)
+    internal void Show(string message, float opacity = 0.75f, Vector2? position = null, float fontSize = 48f,
+        Color? color = null, bool richText = true)
     {
         if (root == null)
         {
@@ -44,6 +45,8 @@ internal sealed class ScreenMessageOverlay
         root.transform.SetAsLastSibling();
         text.rectTransform.anchoredPosition = position ?? Vector2.zero;
         text.fontSize = fontSize;
+        text.color = color ?? Color.white;
+        text.richText = richText;
         background.color = new Color(0f, 0f, 0f, Mathf.Clamp01(opacity));
         text.text = message;
     }

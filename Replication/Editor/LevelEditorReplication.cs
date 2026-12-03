@@ -488,7 +488,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         var now = Time.unscaledTime;
         cursors[id] = new Cursor(connection, old?.PositionAt(now) ?? cursor.Position, cursor.Position, cursor.Sequence, now,
             old == null ? CursorSyncInterval : Mathf.Clamp(now - old.Updated, CursorSyncInterval, CursorSyncInterval * 2f),
-            cursor.CharacterPrefabId, cursor.LeftMouseDown) { Name = old?.Name };
+            cursor.CharacterPrefabId, cursor.LeftMouseDown) { Name = old?.Name, Paw = old?.Paw };
         if (MultiplayerSession.IsHosting)
             MultiplayerSession.Send(new EditorCursorPacket(peer, cursor.Sequence, cursor.Position, cursor.CharacterPrefabId, cursor.LeftMouseDown, session));
     }
@@ -1297,37 +1297,6 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         MultiplayerSession.Send(new EditorCursorPacket(MultiplayerSession.LocalPeerId, ++cursorSequence, position, character, leftMouseDown), MultiplayerSession.IsHosting ? (ushort)0 : MultiplayerSession.HostPeerId);
     }
 
-    private void OnGUI()
-    {
-        if (editor == null || !ready || Camera.main == null) 
-            return;
-        
-        var scale = 0.75f * Mathf.Clamp(Screen.height / 1080f, 1f, 2f);
-        
-        foreach (var pair in cursors)
-        {
-            if (Time.unscaledTime - pair.Value.Updated > 3f)
-                continue;
-            
-            var point = Camera.main.WorldToScreenPoint(pair.Value.PositionAt(Time.unscaledTime));
-            var paw = CursorPaw(pair.Value.CharacterPrefabId);
-           
-            if (paw != null)
-            {
-                var texture = paw.texture;
-                var rect = paw.textureRect;
-                var size = paw.rect.size * (48f * scale / Mathf.Max(paw.rect.width, paw.rect.height));
-                var prevColor = GUI.color;
-                
-                if (pair.Value.LeftMouseDown) 
-                    GUI.color = prevColor * Color.Lerp(Color.white, Color.yellow, 0.5f);
-           
-                GUI.DrawTextureWithTexCoords(new Rect(point.x - size.x * 0.5f, Screen.height - point.y - 10f * scale, size.x, size.y), texture, new Rect(rect.xMax / texture.width, rect.yMax / texture.height, -rect.width / texture.width, -rect.height / texture.height));
-                GUI.color = prevColor;
-            }
-        }
-    }
-
     private Sprite? CursorPaw(ulong character)
     {
         if (cursorPaws.TryGetValue(character, out var sprite)) 
@@ -1360,11 +1329,38 @@ internal sealed class LevelEditorReplication : MonoBehaviour
                 continue;
             
             name.gameObject.SetActive(show);
-         
-            if (!show) 
+            if (!show)
+            {
+                if (cursor.Paw != null) cursor.Paw.gameObject.SetActive(false);
                 continue;
+            }
             
             var point = camera!.WorldToScreenPoint(cursor.PositionAt(Time.unscaledTime));
+            if (point.z <= 0)
+            {
+                name.gameObject.SetActive(false);
+                if (cursor.Paw != null) cursor.Paw.gameObject.SetActive(false);
+                continue;
+            }
+            var sprite = CursorPaw(cursor.CharacterPrefabId);
+            if (sprite != null)
+            {
+                var paw = cursor.Paw;
+                if (paw == null)
+                {
+                    paw = OverlayUi.Fill(OverlayUi.Rect(name.transform.parent, "Editor cursor"), Color.white);
+                    paw.transform.SetSiblingIndex(name.transform.GetSiblingIndex());
+                    paw.rectTransform.pivot = new Vector2(0.5f, 1);
+                    paw.rectTransform.localRotation = Quaternion.Euler(0, 0, 180);
+                    cursor.Paw = paw;
+                }
+                paw.gameObject.SetActive(true);
+                paw.sprite = sprite;
+                paw.color = cursor.LeftMouseDown ? Color.Lerp(Color.white, Color.yellow, 0.5f) : Color.white;
+                paw.rectTransform.sizeDelta = sprite.rect.size * (48f * scale / (Mathf.Max(sprite.rect.width, sprite.rect.height) * name.canvas.scaleFactor));
+                paw.rectTransform.position = new Vector3(point.x, point.y + 10f * scale - paw.rectTransform.sizeDelta.y * name.canvas.scaleFactor, 0);
+            }
+            else if (cursor.Paw != null) cursor.Paw.gameObject.SetActive(false);
             name.text = MultiplayerSession.PlayerName(pair.Key);
             name.color = Color.HSVToRGB(pair.Key * 0.618034f % 1f, 0.65f, 1f);
             name.fontSize = 24f * scale / name.canvas.scaleFactor;
@@ -1374,7 +1370,11 @@ internal sealed class LevelEditorReplication : MonoBehaviour
 
     private void ClearCursorNames()
     {
-        foreach (var c in cursors.Values) if (c.Name != null) Destroy(c.Name.gameObject);
+        foreach (var c in cursors.Values)
+        {
+            if (c.Name != null) Destroy(c.Name.gameObject);
+            if (c.Paw != null) Destroy(c.Paw.gameObject);
+        }
     }
 
     private void OnDestroy()
@@ -1397,6 +1397,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
     {
         var cursor = cursors[peerId];
         if (cursor.Name != null) Destroy(cursor.Name.gameObject);
+        if (cursor.Paw != null) Destroy(cursor.Paw.gameObject);
         cursors.Remove(peerId);
     }
 
@@ -1404,6 +1405,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
     {
         internal readonly PeerState Connection;
         internal TMP_Text? Name;
+        internal UnityEngine.UI.Image? Paw;
         private readonly Vector2 from;
         private readonly Vector2 target;
         private readonly float duration;

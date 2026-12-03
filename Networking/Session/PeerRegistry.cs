@@ -41,4 +41,12 @@ internal sealed class PeerState
     internal long LastPacketTicks;
     internal int PingMs = -1;
     internal int? ObservedSession;
+    internal double AdvancedInputBudget = 32;
+    internal long AdvancedInputUpdated;
+    internal long NextHudRequest;
+    internal long NextLogicInteraction;
+    internal long NextWeaponPickupRequest;
+    internal int HudRequestEpoch = -1;
+    internal long NextPresentationRequest;
+    internal int PresentationRequestEpoch = -1;
 }

@@ -473,30 +473,41 @@ internal sealed class CustomLevelBrowserUi
     {
         try
         {
-            if (!File.Exists(LocalLevelsPath)) return;
-            var valid = new List<CatalogEntry>();
-            foreach (var line in File.ReadAllLines(LocalLevelsPath))
-            {
-                var fields = line.Split(new[] { '|' }, 4);
-                if (fields.Length != 4) continue;
-                var entry = new CatalogEntry
-                {
-                    name = DecodeLocalValue(fields[0]),
-                    info = DecodeLocalValue(fields[1]),
-                    code = DecodeLocalValue(fields[2]),
-                    date = DecodeLocalValue(fields[3]),
-                    author = "LOCAL",
-                    type = "LOCAL",
-                    local = true
-                };
-                if (!string.IsNullOrWhiteSpace(entry.name) && !string.IsNullOrWhiteSpace(entry.code)) valid.Add(entry);
-            }
-            localLevels = valid.ToArray();
+            if (File.Exists(LocalLevelsPath)) localLevels = ReadLocalLevels().ToArray();
         }
         catch (System.Exception e)
         {
             localLevels = new CatalogEntry[0];
             GunsawMultiplayerPlugin.LogInfo("Could not load local levels: " + e.GetType().Name + ": " + e.Message);
+        }
+    }
+
+    internal static string? LocalLevelCode(string name)
+    {
+        if (!File.Exists(LocalLevelsPath)) return null;
+        var matches = ReadLocalLevels().Where(level => string.Equals(level.name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0].code : null;
+    }
+
+    private static IEnumerable<CatalogEntry> ReadLocalLevels()
+    {
+        foreach (var line in File.ReadLines(LocalLevelsPath))
+        {
+            var fields = line.Split(new[] { '|' }, 4);
+            if (fields.Length != 4) continue;
+            var name = DecodeLocalValue(fields[0]);
+            var code = DecodeLocalValue(fields[2]);
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(code)) continue;
+            yield return new CatalogEntry
+            {
+                name = name,
+                info = DecodeLocalValue(fields[1]),
+                code = code,
+                date = DecodeLocalValue(fields[3]),
+                author = "LOCAL",
+                type = "LOCAL",
+                local = true
+            };
         }
     }
 

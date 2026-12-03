@@ -459,9 +459,10 @@ internal sealed class HeadlessLobbyService : IDisposable
         {
             if (string.IsNullOrWhiteSpace(levelJson)) throw new InvalidDataException("no default map is loaded");
             if (SceneLoader.main == null || SceneLoader.main.isLoading) throw new InvalidOperationException("A scene change is already in progress.");
+            var levelCode = Compression.Compress(levelJson);
+            MultiplayerSession.StartHostCustomLevel(levelJson, levelCode);
             plugin.customLevelJson = levelJson;
-            plugin.customLevelCode = Compression.Compress(levelJson);
-            MultiplayerSession.StartHostCustomLevel(levelJson, plugin.customLevelCode);
+            plugin.customLevelCode = levelCode;
             MultiplayerSession.NotifyHostSceneReload("LevelLoader", true);
             plugin.StartCustomLevelLocally(levelJson);
             plugin.status = "Loading custom level...";

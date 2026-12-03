@@ -369,7 +369,27 @@ internal static partial class MultiplayerSession
                 try
                 {
                     var reader = new PacketReader(decodedPacket.Payload);
-                    EnqueueWorldInteraction(senderId, WorldInteractionPacket.Read(ref reader));
+                    var interaction = WorldInteractionPacket.Read(ref reader);
+                    if (interaction.InteractionType is InteractionType.LogicInteractionUse or InteractionType.WeaponPickupRequest
+                        || interaction.InteractionType == InteractionType.WeaponPickup && interaction.PickupRequestId > 0)
+                    {
+                        lock (statusLock)
+                        {
+                            if (receiveSocket != socket || interaction.SceneEpoch != hostSceneEpoch
+                                || !peers.TryGet(senderId, out var peer) || PeerHelloSequence(senderId) != sessionSequence)
+                                continue;
+                            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                            if (interaction.InteractionType != InteractionType.WeaponPickup)
+                            {
+                                ref var next = ref (interaction.InteractionType == InteractionType.WeaponPickupRequest
+                                    ? ref peer.NextWeaponPickupRequest : ref peer.NextLogicInteraction);
+                                if (now < next) continue;
+                                next = now + System.Diagnostics.Stopwatch.Frequency / 10;
+                            }
+                            EnqueueWorldInteraction(senderId, interaction);
+                        }
+                    }
+                    else EnqueueWorldInteraction(senderId, interaction);
                 }
                 catch (System.Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
             }
@@ -523,6 +543,128 @@ internal static partial class MultiplayerSession
                     EnqueuePlayerTeleport(senderId, PlayerTeleportPacket.Read(ref reader));
                 }
                 catch (System.Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
+            else if (decodedPacket.Type == PacketType.AdvancedPlayerAction && (isHost || senderId == hostPeerId))
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var action = AdvancedPlayerActionPacket.Read(ref reader);
+                    if (action.IsResult ? isHost && action.TargetSession == sessionSequence
+                        : !isHost && action.TargetSession == LocalSessionSequence)
+                        EnqueueEvent(advancedPlayerActions, senderId, action);
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
+            else if (decodedPacket.Type == PacketType.ControlledHit && (isHost || senderId == hostPeerId))
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var hit = ControlledHitPacket.Read(ref reader);
+                    if (hit.Epoch != CurrentSceneEpoch || (isHost ? hit.HitId != 0 :
+                        hit.Target != localPeerId || hit.TargetSession != LocalSessionSequence))
+                        continue;
+                    EnqueueEvent(controlledHits, senderId, hit);
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
+            else if (decodedPacket.Type == PacketType.AutoRespawn && (isHost || senderId == hostPeerId))
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var respawn = AutoRespawnPacket.Read(ref reader);
+                    if (respawn.Epoch != CurrentSceneEpoch || (isHost
+                        ? respawn.Decision != AutoRespawnDecision.Request || respawn.Session != sessionSequence
+                        : respawn.Decision == AutoRespawnDecision.Request || respawn.Session != LocalSessionSequence))
+                        continue;
+                    EnqueueEvent(autoRespawns, senderId, respawn);
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
+            else if (decodedPacket.Type == PacketType.ControlledDeath && (isHost || senderId == hostPeerId))
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var death = ControlledDeathPacket.Read(ref reader);
+                    if (death.Epoch != CurrentSceneEpoch || (isHost
+                        ? death.Decision != ControlledDeathDecision.Request || death.Session != sessionSequence
+                        : death.Decision == ControlledDeathDecision.Request || death.Session != LocalSessionSequence))
+                        continue;
+                    EnqueueEvent(controlledDeaths, senderId, death);
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
+            else if (isHost && decodedPacket.Type == PacketType.AdvancedInput)
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var input = AdvancedInputPacket.Read(ref reader);
+                    lock (statusLock)
+                    {
+                        if (receiveSocket != socket || !isHost || input.Epoch != hostSceneEpoch || input.Session != sessionSequence
+                            || !peers.TryGet(senderId, out var peer) || PeerHelloSequence(senderId) != sessionSequence) continue;
+                        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                        var elapsed = (now - peer.AdvancedInputUpdated) / (double)System.Diagnostics.Stopwatch.Frequency;
+                        peer.AdvancedInputBudget = Math.Min(32, peer.AdvancedInputBudget + elapsed * 96);
+                        peer.AdvancedInputUpdated = now;
+                        if (peer.AdvancedInputBudget < 1) continue;
+                        peer.AdvancedInputBudget--;
+                        EnqueueEvent(advancedInputs, senderId, input);
+                    }
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
+            else if (decodedPacket.Type == PacketType.AdvancedHud && (isHost || senderId == hostPeerId))
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var hud = AdvancedHudPacket.Read(ref reader);
+                    lock (statusLock)
+                    {
+                        if (receiveSocket != socket) continue;
+                        if (isHost)
+                        {
+                            if (!hud.IsRequest || hud.Epoch != hostSceneEpoch || hud.Session != sessionSequence
+                                || !peers.TryGet(senderId, out var peer) || PeerHelloSequence(senderId) != sessionSequence) continue;
+                            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                            if (now < peer.NextHudRequest && peer.HudRequestEpoch == hud.Epoch) continue;
+                            peer.NextHudRequest = now + System.Diagnostics.Stopwatch.Frequency;
+                            peer.HudRequestEpoch = hud.Epoch;
+                        }
+                        else if (senderId != hostPeerId || hud.IsRequest || hud.Session != LocalSessionSequence) continue;
+                        EnqueueEvent(advancedHudStates, senderId, hud);
+                    }
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
+            else if (decodedPacket.Type == PacketType.AdvancedPresentation && (isHost || senderId == hostPeerId))
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var state = AdvancedPresentationPacket.Read(ref reader);
+                    lock (statusLock)
+                    {
+                        if (receiveSocket != socket) continue;
+                        if (isHost)
+                        {
+                            if (state.Kind != AdvancedPresentationKind.Ready || state.Epoch != hostSceneEpoch || state.Session != sessionSequence
+                                || !peers.TryGet(senderId, out var peer) || PeerHelloSequence(senderId) != sessionSequence) continue;
+                            var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                            if (now < peer.NextPresentationRequest && peer.PresentationRequestEpoch == state.Epoch) continue;
+                            peer.NextPresentationRequest = now + System.Diagnostics.Stopwatch.Frequency;
+                            peer.PresentationRequestEpoch = state.Epoch;
+                        }
+                        else if (senderId != hostPeerId || state.Kind == AdvancedPresentationKind.Ready || state.Session != LocalSessionSequence) continue;
+                        EnqueueEvent(advancedPresentationStates, senderId, state);
+                    }
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
             }
             else if (!isHost && decodedPacket.Type == PacketType.VehicleEject && senderId == hostPeerId)
             {
@@ -1233,6 +1375,13 @@ internal static partial class MultiplayerSession
         projectileImpacts.Clear();
         velvetWebs.Clear();
         playerTeleports.Clear();
+        advancedPlayerActions.Clear();
+        controlledHits.Clear();
+        autoRespawns.Clear();
+        controlledDeaths.Clear();
+        advancedInputs.Clear();
+        advancedHudStates.Clear();
+        advancedPresentationStates.Clear();
         vehicleEjects.Clear();
         vehicleImpacts.Clear();
         halfControlEvents.Clear();
@@ -1494,6 +1643,9 @@ internal static partial class MultiplayerSession
         lock (statusLock)
         {
             if (receiveSocket != socket) return;
+            if (!LobbySettingsReceived) receivedSettingsRevision = 0;
+            if (settings.Revision < receivedSettingsRevision) return;
+            receivedSettingsRevision = settings.Revision;
             PvpEnabled = settings.PvpEnabled;
             CanGrabPlayers = settings.CanGrabPlayers;
             GrabOnlyUnconscious = CanGrabPlayers && settings.GrabOnlyUnconscious;
@@ -1536,6 +1688,10 @@ internal static partial class MultiplayerSession
             NoNpcs = settings.NoNpcs;
             BlackoutEnabled = settings.BlackoutEnabled;
             TurnOffLamps = settings.TurnOffLamps;
+            WeaponPickupEnabled = settings.WeaponPickupEnabled;
+            FriendlyFire = settings.FriendlyFire;
+            DefaultScoring = settings.DefaultScoring;
+            DefaultWinConditions = settings.DefaultWinConditions;
             RestrictLightEnabled = settings.RestrictLightEnabled;
             HeadlampRadius = settings.HeadlampRadius;
             HeadlampAngle = settings.HeadlampAngle;

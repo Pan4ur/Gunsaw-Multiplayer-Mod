@@ -57,8 +57,14 @@ internal static class GunGameRule
         appliedBody = null;
     }
 
-    internal static bool PickupKeyDown(KeyCode key) =>
-        (!MultiplayerSession.IsActive || (!MultiplayerSession.GunGameEnabled && !MultiplayerSession.PropHuntEnabled)) && Input.GetKeyDown(key);
+    internal static bool PickupKeyDown(KeyCode key, BodyWepPickup pickup)
+    {
+        if (!DroppedWeaponReplication.PickupEnabled || !AdvancedLogicOwnerModifiers.InputAllowed) return false;
+        var pressed = Input.GetKeyDown(key);
+        if (MultiplayerSession.IsConnected && !MultiplayerSession.IsHost && LogicTickService.NeedsPickupControl)
+            return WorldReplication.Instance?.weapons.TryControlledPickup(PlayerScript.player?.bodyScript, pickup.curDrop, pressed) == true;
+        return pressed && LogicTickService.AllowLocalItemPickup(pickup);
+    }
 
     private static void Apply(BodyScript body)
     {

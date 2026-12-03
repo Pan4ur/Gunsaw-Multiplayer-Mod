@@ -96,7 +96,8 @@ internal static class DuneEatReplication
         var eaterId = NetworkAvatarManager.PeerIdOfBody(eater);
         if (PropHuntSystem.IsProtectedHunter(victim) || PropHuntSystem.FriendlyHunters(eaterId, victimId)) return false;
         if (victim == PlayerScript.player?.bodyScript && NetworkAvatarManager.HasLocalRespawnProtection) return false;
-        return !eater.isPlayer || (MultiplayerSession.PvpEnabled && !TeamSystem.Same(eaterId, victimId) && !NoPvpZoneRuntime.Protects(victim, victimId));
+        return !eater.isPlayer || (MultiplayerSession.PvpEnabled && !TeamSystem.BlocksFriendlyDamage(eaterId, victimId)
+            && !NoPvpZoneRuntime.Protects(victim, victimId));
     }
 
     internal static bool Consume(DismemberManager manager, BodyScript victim, BodyScript eater, float damage = 1E+12f)

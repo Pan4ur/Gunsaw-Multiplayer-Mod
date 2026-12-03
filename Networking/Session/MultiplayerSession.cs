@@ -76,6 +76,13 @@ internal static partial class MultiplayerSession
     private static readonly Queue<PeerPacket<ProjectileImpactPacket>> projectileImpacts = new Queue<PeerPacket<ProjectileImpactPacket>>();
     private static readonly Queue<PeerPacket<VelvetWebPacket>> velvetWebs = new Queue<PeerPacket<VelvetWebPacket>>();
     private static readonly Queue<PeerPacket<PlayerTeleportPacket>> playerTeleports = new Queue<PeerPacket<PlayerTeleportPacket>>();
+    private static readonly Queue<PeerPacket<AdvancedPlayerActionPacket>> advancedPlayerActions = new();
+    private static readonly Queue<PeerPacket<ControlledHitPacket>> controlledHits = new();
+    private static readonly Queue<PeerPacket<AutoRespawnPacket>> autoRespawns = new();
+    private static readonly Queue<PeerPacket<ControlledDeathPacket>> controlledDeaths = new();
+    private static readonly Queue<PeerPacket<AdvancedInputPacket>> advancedInputs = new();
+    private static readonly Queue<PeerPacket<AdvancedHudPacket>> advancedHudStates = new();
+    private static readonly Queue<PeerPacket<AdvancedPresentationPacket>> advancedPresentationStates = new();
     private static readonly Queue<PeerPacket<VehicleEjectPacket>> vehicleEjects = new Queue<PeerPacket<VehicleEjectPacket>>();
     private static readonly Queue<PeerPacket<VehicleImpactPacket>> vehicleImpacts = new Queue<PeerPacket<VehicleImpactPacket>>();
     private static readonly Queue<PeerPacket<HalfControlPacket>> halfControlEvents = new Queue<PeerPacket<HalfControlPacket>>();
@@ -168,6 +175,8 @@ internal static partial class MultiplayerSession
         MultiplayerSession.lobbyId = lobbyId ?? "";
         if (connectionMode != ConnectionMode.Relay) EnableP2P();
         SawTuner.Reset();
+        baselineHostSettings = settings.Clone();
+        baselineSettingsUpdated = false;
         ApplyHostSettings(settings, parsed, false);
         LobbySettingsReceived = true;
         TeamSystem.Configure(TeamsEnabled, TeamsCfg);
@@ -246,6 +255,9 @@ internal static partial class MultiplayerSession
             NoNpcs = false;
             BlackoutEnabled = false;
             TurnOffLamps = true;
+            WeaponPickupEnabled = true;
+            FriendlyFire = false;
+            DefaultScoring = DefaultWinConditions = true;
             RestrictLightEnabled = false;
             HeadlampRadius = 12f;
             HeadlampAngle = 64f;
@@ -377,18 +389,21 @@ internal static partial class MultiplayerSession
     internal static void StartHostCustomLevel(string levelJson, string levelCode)
     {
         if (!isHost) throw new InvalidOperationException("Only the host can start a custom level.");
-        if (string.IsNullOrWhiteSpace(levelJson) || Encoding.UTF8.GetByteCount(levelJson) > 8 * 1024 * 1024)
-            throw new InvalidOperationException("Custom level data is empty or too large.");
+        if (string.IsNullOrWhiteSpace(levelJson)) throw new InvalidOperationException("Custom level data is empty.");
+        if (Encoding.UTF8.GetByteCount(levelJson) > CustomLevelSender.MaxLevelBytes)
+            throw new InvalidOperationException("Custom level data exceeds 8 MiB.");
         if (string.IsNullOrWhiteSpace(levelCode)) throw new InvalidOperationException("Custom level code is empty.");
         levelCode = levelCode.Trim();
+        if (Encoding.UTF8.GetByteCount(levelCode) > CustomLevelSender.MaxLevelBytes)
+            throw new InvalidOperationException("The level code exceeds the 8 MiB multiplayer transfer limit.");
         var hash = CustomLevelProgress.GetHash(levelCode);
         lock (statusLock)
         {
+            hostCustomLevelTransferId = QueueCustomLevelTransfer(levelCode);
             hostCustomLevel = levelCode;
             hostCustomLevelHash = hash;
+            hostScene = "LevelLoader";
         }
-        hostScene = "LevelLoader";
-        hostCustomLevelTransferId = QueueCustomLevelTransfer(levelCode);
         RefreshHostBrutalMode();
         Send(CreateSettingsPacket());
     }
@@ -449,6 +464,10 @@ internal static partial class MultiplayerSession
     public static bool NoNpcs { get; private set; }
     public static bool BlackoutEnabled { get; private set; }
     public static bool TurnOffLamps { get; private set; } = true;
+    internal static bool WeaponPickupEnabled { get; private set; } = true;
+    internal static bool FriendlyFire { get; private set; }
+    internal static bool DefaultScoring { get; private set; } = true;
+    internal static bool DefaultWinConditions { get; private set; } = true;
     public static bool RestrictLightEnabled { get; private set; }
     public static float HeadlampRadius { get; private set; } = 12f;
     public static float HeadlampAngle { get; private set; } = 64f;
@@ -802,6 +821,9 @@ internal static partial class MultiplayerSession
         NoNpcs = false;
         BlackoutEnabled = false;
         TurnOffLamps = true;
+        WeaponPickupEnabled = true;
+        FriendlyFire = false;
+        DefaultScoring = DefaultWinConditions = true;
         RestrictLightEnabled = false;
         HeadlampRadius = 12f;
         HeadlampAngle = 64f;
@@ -829,7 +851,11 @@ internal static partial class MultiplayerSession
     {
         if (!IsHosting) return false;
         var previous = CreateSettingsPacket();
-        ApplyHostSettings(settings, parsed, true);
+        baselineHostSettings = settings.Clone();
+        baselineSettingsUpdated = true;
+        var effective = MapGameRules.Effective(settings);
+        lock (statusLock)
+            ApplyHostSettings(effective, ReferenceEquals(effective, settings) ? parsed : effective.Parse(parsed.MaxPlayers), true);
         TeamSystem.Configure(TeamsEnabled, TeamsCfg);
         RefreshHostBrutalMode();
         lock (statusLock) maxPlayers = Math.Max(2, Math.Min(64, parsed.MaxPlayers));
@@ -848,12 +874,25 @@ internal static partial class MultiplayerSession
         return true;
     }
 
+    private static LobbySettings? baselineHostSettings;
+    private static bool baselineSettingsUpdated;
+
+    internal static void RefreshMapGameRules()
+    {
+        if (!IsHosting || baselineHostSettings == null) return;
+        var effective = MapGameRules.Effective(baselineHostSettings);
+        lock (statusLock) ApplyHostSettings(effective, effective.Parse(MaxPlayers), baselineSettingsUpdated);
+        TeamSystem.Configure(TeamsEnabled, TeamsCfg);
+        RefreshHostBrutalMode();
+        Send(CreateSettingsPacket());
+    }
+
     public static List<string> DescribeSettingsChanges(SettingsPacket previous, SettingsPacket current)
     {
         var changes = new List<string>();
         foreach (var field in typeof(SettingsPacket).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic))
         {
-            if (field.Name == nameof(SettingsPacket.SawTunerRevision)) continue;
+            if (field.Name is nameof(SettingsPacket.SawTunerRevision) or nameof(SettingsPacket.Revision)) continue;
             if (field.Name == nameof(SettingsPacket.SawTuner))
             {
                 if (previous.SawTuner != current.SawTuner)
@@ -878,14 +917,20 @@ internal static partial class MultiplayerSession
         return string.IsNullOrEmpty(text) ? "(empty)" : text.Replace('\r', ' ').Replace('\n', ' ');
     }
 
+    private static int settingsRevision;
+    private static int receivedSettingsRevision;
+
     private static SettingsPacket CreateSettingsPacket()
     {
-        var tuning = SawTuner.Snapshot;
-        return new SettingsPacket(PvpEnabled, CanGrabPlayers, GrabOnlyUnconscious, AllowRespawn,
-            RespawnAtStart, (ushort)RespawnTimeSeconds, (byte)MaxPlayers, PlayerCollisions, CheatsEnabled,
-            AllowSwap, AllowScaleChanging, InitialScale, BrutalModeEnabled, AllowObserver, TeamsEnabled, TeamsCfg,
-            StartingWeapon, RespawnWeapon, StartingAmmo, RespawnAmmo, (ushort)NumberOfLives, AutoRestart,
-            HealthFactor, RegenFactor, BlackoutEnabled, RestrictLightEnabled, GunGameEnabled, GGSequence, GGOnDeath, UniformHP, UHPValue, PropHuntEnabled, PropHuntTime, PropHuntHunters, PropHuntShotPenalty, PropHuntShotHealing, PropHuntTelekinesisPenalty, PropHuntTelekinesisInterval, PropHuntStunCooldown, PropHuntChangeCooldown, NoNpcs, PropHuntLocator, PropHuntLocatorCooldown, HeadlampRadius, HeadlampAngle, tuning.Revision, tuning.Overrides, tuning.Players, tuning.Npcs, TurnOffLamps);
+        lock (statusLock)
+        {
+            var tuning = SawTuner.Snapshot;
+            return new SettingsPacket(PvpEnabled, CanGrabPlayers, GrabOnlyUnconscious, AllowRespawn,
+                RespawnAtStart, (ushort)RespawnTimeSeconds, (byte)MaxPlayers, PlayerCollisions, CheatsEnabled,
+                AllowSwap, AllowScaleChanging, InitialScale, BrutalModeEnabled, AllowObserver, TeamsEnabled, TeamsCfg,
+                StartingWeapon, RespawnWeapon, StartingAmmo, RespawnAmmo, (ushort)NumberOfLives, AutoRestart,
+                HealthFactor, RegenFactor, BlackoutEnabled, RestrictLightEnabled, GunGameEnabled, GGSequence, GGOnDeath, UniformHP, UHPValue, PropHuntEnabled, PropHuntTime, PropHuntHunters, PropHuntShotPenalty, PropHuntShotHealing, PropHuntTelekinesisPenalty, PropHuntTelekinesisInterval, PropHuntStunCooldown, PropHuntChangeCooldown, NoNpcs, PropHuntLocator, PropHuntLocatorCooldown, HeadlampRadius, HeadlampAngle, tuning.Revision, tuning.Overrides, tuning.Players, tuning.Npcs, TurnOffLamps, ++settingsRevision, WeaponPickupEnabled, FriendlyFire, DefaultScoring, DefaultWinConditions);
+        }
     }
 
     private static void ApplyHostSettings(LobbySettings settings, ParsedLobbySettings parsed, bool updating)
@@ -932,6 +977,10 @@ internal static partial class MultiplayerSession
         NoNpcs = settings.NoNpcs;
         BlackoutEnabled = settings.Blackout;
         TurnOffLamps = settings.TurnOffLamps;
+        WeaponPickupEnabled = MapGameRules.WeaponPickupEnabled ?? true;
+        FriendlyFire = MapGameRules.FriendlyFire;
+        DefaultScoring = MapGameRules.DefaultScoring;
+        DefaultWinConditions = MapGameRules.DefaultWinConditions;
         RestrictLightEnabled = settings.RestrictLight;
         HeadlampRadius = parsed.HeadlampRadius;
         HeadlampAngle = parsed.HeadlampAngle;

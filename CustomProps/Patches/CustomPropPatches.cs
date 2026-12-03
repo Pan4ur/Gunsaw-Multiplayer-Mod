@@ -2,13 +2,33 @@ using HarmonyLib;
 using System.Reflection;
 using UnityEngine;
 
+[HarmonyPatch(typeof(CameraFollow), "Update")]
+internal static class AdvancedLogicCameraRestorePatch
+{
+    private static void Prefix() => LogicTickService.Presentation?.RestoreCamera();
+}
+
+[HarmonyPatch(typeof(CameraFollow), "LateUpdate")]
+internal static class AdvancedLogicCameraRenderPatch
+{
+    private static void Postfix(CameraFollow __instance) => LogicTickService.Presentation?.RenderCamera(__instance);
+}
+
 [HarmonyPatch(typeof(LevelEditor), "Start")]
 internal static class CustomPropEditorStartPatch
 {
     private static void Postfix(LevelEditor __instance)
     {
+        LogicTickService.ResetLocalPlayTest();
         CustomPropEditorController.Ensure(__instance);
     }
+}
+
+[HarmonyPatch(typeof(LevelEditor), nameof(LevelEditor.PlayTest))]
+internal static class AdvancedLogicEditorPlayTestPatch
+{
+    private static void Prefix() =>
+        LogicTickService.BeginLocalPlayTest(Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
 }
 
 [HarmonyPatch(typeof(LevelEditor), "LoadLevel")]
@@ -24,6 +44,16 @@ internal static class CustomPropEditorLoadPatch
     {
         if (!__runOriginal || !LevelEditorReplication.CanEdit) return;
         CustomPropEditorController.FinishLevelLoad(__instance);
+    }
+}
+
+[HarmonyPatch(typeof(LevelEditor), "Update")]
+internal static class AdvancedLogicEditorModalPatch
+{
+    private static bool Prefix(LevelEditor __instance)
+    {
+        var controller = __instance.GetComponent<CustomPropEditorController>();
+        return controller == null || !controller.AdvancedSettingsOpen && !controller.PaletteSearchFocused;
     }
 }
 
@@ -125,11 +155,14 @@ internal static class CustomPropRuntimeLoadPatch
 
     private static void Postfix(LevelLoader __instance)
     {
+        MapGameRules.ApplyGravity(__instance.gameObject.scene.handle);
         PaperNoteRuntime.Attach(__instance);
         WeaponPropRespawnSystem.AttachRuntime();
         ToggleableLampSystem.AttachRuntime();
         
         CustomPropEditorController.CreateRuntime();
+        LogicTickService.AttachLocalPlayTest();
+        LogicTickService.CompleteLevelLoad(__instance.gameObject.scene.handle);
     }
 }
 

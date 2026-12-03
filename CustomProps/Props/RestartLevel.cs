@@ -45,7 +45,14 @@ internal sealed class RestartLevelRuntime : MonoBehaviour, IActivationIdReceiver
             return;
         
         requested = false;
-        if (data.mode == 1)
+        Restart(data.mode == 1);
+    }
+
+    internal static void Restart(bool preserveScores)
+    {
+        if (SceneLoader.main == null || SceneLoader.main.isLoading || GameManager.main == null)
+            throw new InvalidOperationException("The level is not ready to restart.");
+        if (preserveScores)
         {
             ScoreboardSystem.PreserveForNextScene();
             MultiplayerSession.MarkNextSceneReloadAutoRestart();

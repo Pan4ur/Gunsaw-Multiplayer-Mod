@@ -54,21 +54,18 @@ internal class EmbeddedAudioLoader
             }
         }
 
-        string tempPath = Path.Combine(Path.GetTempPath(), "GunsawMultiplayer_" + name.GetHashCode() + ".ogg");
-
-        File.WriteAllBytes(tempPath, bytes);
-
-        string uri = new Uri(tempPath).AbsoluteUri;
-
-        using (var request = UnityWebRequestMultimedia.GetAudioClip(uri, AudioType.OGGVORBIS))
+        var tempPath = Path.Combine(Path.GetTempPath(), $"GunsawMultiplayer_{Guid.NewGuid():N}.ogg");
+        try
         {
+            File.WriteAllBytes(tempPath, bytes);
+            var uri = new Uri(tempPath).AbsoluteUri;
+            using var request = UnityWebRequestMultimedia.GetAudioClip(uri, AudioType.OGGVORBIS);
             yield return request.SendWebRequest();
 
             if (request.isNetworkError || request.isHttpError)
             {
                 GunsawMultiplayerPlugin.LogInfo("Failed to load audio: " + request.error);
                 onLoaded?.Invoke(null);
-                TryDelete(tempPath);
                 yield break;
             }
 
@@ -77,8 +74,7 @@ internal class EmbeddedAudioLoader
             Cache[name] = clip;
             onLoaded?.Invoke(clip);
         }
-
-        TryDelete(tempPath);
+        finally { TryDelete(tempPath); }
     }
 
     private static void TryDelete(string path)

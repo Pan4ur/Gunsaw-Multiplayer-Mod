@@ -212,7 +212,7 @@ internal sealed class NpcSpawnerRuntime : MonoBehaviour, IActivationIdReceiver
         }
     }
 
-    private static void EnsureWeapon(BodyScript body)
+    internal static void EnsureWeapon(BodyScript body)
     {
         if (body == null || body.weapon != null || body.gunTransform == null) return;
         var weapon = body.gunTransform.GetComponent<WeaponScript>();
@@ -221,7 +221,7 @@ internal sealed class NpcSpawnerRuntime : MonoBehaviour, IActivationIdReceiver
         body.weapon = weapon;
     }
 
-    private static GameObject SelectNpcPrefab(string species)
+    internal static GameObject SelectNpcPrefab(string species)
     {
         var choices = new List<GameObject>();
         var random = string.IsNullOrEmpty(species) || string.Equals(species, "Random", StringComparison.OrdinalIgnoreCase);

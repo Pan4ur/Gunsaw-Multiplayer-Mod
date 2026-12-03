@@ -1,4 +1,5 @@
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -179,6 +180,8 @@ internal static class MultiplayerPlayerSlowmoPatch
     {
         __state = default(MultiplayerTimeControl.SlowmoKeyState);
         if (__instance != null) SawTuner.Apply(__instance.bodyScript);
+        if (__instance == PlayerScript.player && __instance?.bodyScript is BodyScript ownerBody && ownerBody != null)
+            AdvancedLogicOwnerModifiers.ApplyToNewBody(ownerBody);
         if (MultiplayerSession.IsActive && __instance != null)
             LobbyHealthRule.Apply(__instance.bodyScript, MultiplayerSession.HealthFactor);
         if (MultiplayerSession.IsActive && __instance != null)
@@ -212,7 +215,8 @@ internal static class MultiplayerPlayerSlowmoPatch
 
             return false;
         }
-        return !MultiplayerHud.IsTyping && !MultiplayerLobbyUi.IsOpenInGame && !ArsenalMenu.IsOpen && !PaperNoteMenu.BlocksInput && !TeamSystem.BlocksPlayerInput && !PropHuntSystem.BlocksInput;
+        return (__instance != PlayerScript.player || AdvancedLogicOwnerModifiers.InputAllowed)
+            && !MultiplayerHud.IsTyping && !MultiplayerLobbyUi.IsOpenInGame && !ArsenalMenu.IsOpen && !PaperNoteMenu.BlocksInput && !TeamSystem.BlocksPlayerInput && !PropHuntSystem.BlocksInput;
     }
 
     private static Exception Finalizer(PlayerScript __instance, Exception __exception, MultiplayerTimeControl.SlowmoKeyState __state)
@@ -231,7 +235,18 @@ internal static class MultiplayerPlayerSlowmoPatch
 internal static class MultiplayerGameManagerFocusPatch
 {
     private static readonly HashSet<int> initializedAiObjects = new HashSet<int>();
+    private static readonly ConditionalWeakTable<AIScript, object> distanceDisabledAi = new();
+    private static readonly object distanceDisabledMarker = new();
     private static int initializedAiScene = int.MinValue;
+
+    internal static IEnumerable<BodyScript> DistanceDisabledNpcBodies()
+    {
+        if (GameManager.main == null || GameManager.main.ais == null) yield break;
+
+        foreach (var ai in GameManager.main.ais)
+            if (ai != null && !ai.gameObject.activeSelf && distanceDisabledAi.TryGetValue(ai, out _))
+                yield return ai.body;
+    }
 
     private static void Prefix()
     {
@@ -279,14 +294,16 @@ internal static class MultiplayerGameManagerFocusPatch
     private static void SetAiActive(GameObject gameObject, bool requested)
     {
         if (gameObject == null) return;
-        if (!MultiplayerSession.IsConnected)
+        if (MultiplayerSession.IsConnected && !initializedAiObjects.Add(gameObject.GetInstanceID())) return;
+        if (gameObject.activeSelf == requested) return;
+
+        if (gameObject.TryGetComponent<AIScript>(out var ai))
         {
-            if (gameObject.activeSelf != requested) 
-                gameObject.SetActive(requested);
-            return;
+            distanceDisabledAi.Remove(ai);
+            if (!requested) distanceDisabledAi.Add(ai, distanceDisabledMarker);
         }
-        if (!initializedAiObjects.Add(gameObject.GetInstanceID())) return;
-        if (gameObject.activeSelf != requested) gameObject.SetActive(requested);
+
+        gameObject.SetActive(requested);
     }
 }
 
@@ -859,6 +876,7 @@ internal static class ClientNpcDamagePatch
         if (KartPassengers.IsProtectedPassenger(__instance))
             return false;
         
+        NetworkAvatarManager.RecordLocalShotDamage(__instance);
         NetworkAvatarManager.RecordDamageSource(__instance);
         NetworkAvatarManager.TryCreateLocalKillBloodSplat(__instance);
         
@@ -900,6 +918,8 @@ internal static class ClientNpcDeathPatch
             return;
             
         var localPlayer = PlayerScript.player;
+        if (localPlayer != null && localPlayer.bodyScript == __instance)
+            LogicTickService.ObservePlayerLifecycle(MultiplayerSession.LocalPeerId, __instance);
         if (MultiplayerSession.IsInLobby && __instance != null && __instance.isPlayer && localPlayer != null && localPlayer.bodyScript == __instance)
             __instance.DropAllWeapons();
         
@@ -927,16 +947,17 @@ internal static class ClientNpcDeathPatch
         var victimName = DeathDisplayName(__instance);
         var killer = NetworkAvatarManager.DamageSourceFor(__instance);
         var killerPeerId = NetworkAvatarManager.DamageSourcePeerIdFor(__instance);
-        if (MultiplayerSession.IsHosting && __instance.isPlayer && localPlayer != null &&
-            localPlayer.bodyScript == __instance && killerPeerId != 0)
-            ScoreboardSystem.RecordHostPvpKill(killerPeerId, MultiplayerSession.LocalPeerId);
-        if (MultiplayerSession.IsHosting && __instance.isPlayer && killerPeerId != 0)
-            NetworkAvatarManager.RoutePlayerKillScreenEffect(killerPeerId);
-        if (!MultiplayerSession.IsHosting && __instance.isPlayer && killerPeerId != 0)
-            MultiplayerSession.Send(new PlayerKillPacket(killerPeerId), 1);
         if (deathCause == PlayerDeathCause.Unknown)
             deathCause = NetworkAvatarManager.DeathCauseFor(__instance);
         var weaponName = NetworkAvatarManager.DamageWeaponFor(__instance);
+        if (MultiplayerSession.IsHosting && __instance.isPlayer && localPlayer != null &&
+            localPlayer.bodyScript == __instance && killerPeerId != 0)
+            ScoreboardSystem.RecordHostPvpKill(killerPeerId, MultiplayerSession.LocalPeerId, weaponName, deathCause);
+        if (MultiplayerSession.IsHosting && __instance.isPlayer && killerPeerId != 0)
+            NetworkAvatarManager.RoutePlayerKillScreenEffect(killerPeerId);
+        if (!MultiplayerSession.IsHosting && __instance.isPlayer && killerPeerId != 0)
+            MultiplayerSession.Send(new PlayerKillPacket(killerPeerId, MultiplayerSession.CurrentSceneEpoch, weaponName, deathCause),
+                MultiplayerSession.HostPeerId);
         var killerName = killer == null ? NetworkAvatarManager.DamageSourceNameFor(__instance) : DeathDisplayName(killer);
         var message = KillMessageService.Create(deathCause, victimName, killerName, weaponName);
         MultiplayerHud.AddSystemMessage(message);
@@ -1182,10 +1203,13 @@ internal static class ClientSawCollisionPatch
 [HarmonyPatch(typeof(DroppedWeapon), "PickupWeapon")]
 internal static class ClientDroppedWeaponPickupPatch
 {
-    private static void Prefix(DroppedWeapon __instance, BodyScript body)
+    private static bool Prefix(DroppedWeapon __instance, BodyScript body)
     {
-        if (GunsawMultiplayerPlugin.World != null)
+        if (MultiplayerSession.IsActive && !MultiplayerSession.WeaponPickupEnabled && body != null && body.isPlayer)
+            return false;
+        if (body != null && GunsawMultiplayerPlugin.World != null)
             GunsawMultiplayerPlugin.World.weapons.QueueWeaponInteraction(__instance, body, InteractionType.WeaponPickup);
+        return true;
     }
 }
 
@@ -1196,6 +1220,7 @@ internal static class ClientDroppedWeaponAmmoPatch
     private static readonly List<int> expiredWeapons = [];
 
     private static bool Prefix(DroppedWeapon __instance, BodyScript body) {
+        if (WorldReplication.Instance?.weapons.IsPickupReserved(__instance) == true) return false;
         if (!MultiplayerSession.IsConnected || MultiplayerSession.IsHost) {
             pendingWeapons.Clear();
             return true;
@@ -1461,6 +1486,19 @@ internal static class MultiplayerWeaponEffectPatch
         if (body == null || player == null || body != player.bodyScript || body.weapon == null) return;
         if (mag && (!body.weapon.isReloading || CustomWeaponsCompatibility.SuppressMagazine(body.weapon.stats))) return;
         MultiplayerSession.Send(new ReloadEffectPacket(mag));
+    }
+}
+
+[HarmonyPatch(typeof(WeaponScript), nameof(WeaponScript.RefillAmmo))]
+internal static class AdvancedLogicWeaponReloadPatch
+{
+    private static void Prefix(WeaponScript __instance, out int __state) => __state = __instance.ammo;
+
+    private static void Postfix(WeaponScript __instance, int __state)
+    {
+        if (__instance.ammo <= __state || __instance.body == null || __instance.body != PlayerScript.player?.bodyScript
+            || __instance.stats == null) return;
+        LogicTickService.PublishOwnerWeaponActivity(AdvancedWeaponActivity.Reloaded, __instance.stats.name);
     }
 }
 

@@ -18,6 +18,8 @@ internal static class CustomPropBootstrap
         CustomPropRegistry.Register(new ActivateOnStartDefinition());
         CustomPropRegistry.Register(new RestartLevelDefinition());
         CustomPropRegistry.Register(new MessageDefinition());
+        CustomPropRegistry.Register(new MapGameRuleDefinition());
+        CustomPropRegistry.Register(new CustomGameModeDefinition());
         CustomPropRegistry.Register(new ConstantGateDefinition());
         CustomPropRegistry.Register(new ClockSignalDefinition());
         CustomPropRegistry.Register(new NotGateDefinition());
@@ -34,5 +36,7 @@ internal static class CustomPropBootstrap
         CustomPropRegistry.Register(new JkFlipFlopDefinition());
         CustomPropRegistry.Register(new LampColorChangerDefinition());
         CustomPropRegistry.Register(new LampIntensityChangerDefinition());
+        foreach (AdvancedLogicKind kind in Enum.GetValues(typeof(AdvancedLogicKind)))
+            CustomPropRegistry.Register(new AdvancedLogicDefinition(kind));
     }
 }

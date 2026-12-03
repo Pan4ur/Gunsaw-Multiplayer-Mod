@@ -31,6 +31,8 @@ internal static class WorldCratePrefabIds
             vanillaIds.Add(vanillaNames[index], (byte)(index + 1));
     }
 
+    internal static bool IsVanilla(string name) => vanillaIds.ContainsKey(name);
+
     internal static byte GetId(string rawName)
     {
         var name = WorldReplication.CleanCloneName(rawName);

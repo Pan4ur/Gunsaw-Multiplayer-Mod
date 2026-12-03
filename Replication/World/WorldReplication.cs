@@ -20,6 +20,8 @@ public class WorldReplication : MonoBehaviour
     private readonly Dictionary<string, float> damage = new();
     private readonly Dictionary<string, float> nextDamage = new();
     private int nextRuntimeId;
+    private readonly HashSet<ulong> advancedCrateRemovals = new();
+    private readonly List<ulong> pendingAdvancedCrateRemovals = new();
     private int worldSnapshotSequence;
     private int lastReceivedWorldSnapshotSequence;
     private bool hasReceivedWorldSnapshotSequence;
@@ -262,6 +264,7 @@ public class WorldReplication : MonoBehaviour
             doors.Update();
             if (isHost)
             {
+                weapons.PrunePickupReservations();
                 var zonePromptStarted = MultiplayerPerformance.StartPhase();
                 enviroment.UpdateZonePrompt();
                 enviroment.UpdateButtonReactivationPrompt();
@@ -556,6 +559,8 @@ public class WorldReplication : MonoBehaviour
     private void RestoreClientWorld()
     {
         nextRuntimeId = 0;
+        advancedCrateRemovals.Clear();
+        pendingAdvancedCrateRemovals.Clear();
         doors.Clear();
         foreach (var pair in bodies.localSettings)
         {
@@ -569,11 +574,13 @@ public class WorldReplication : MonoBehaviour
         foreach (var pair in clientControllers)
             if (pair.Key != null) pair.Key.enabled = pair.Value;
         clientControllers.Clear();
+        bodies.ClearMapProperties();
         bodies.bodies.Clear();
         droppedWeapons.Clear();
         bodyLayouts.Clear();
         bodies.interactivePropBodies.Clear();
         pendingDestroyedWeaponPickups.Clear();
+        weapons.ClearControlledPickups();
         clientDestroyedBodyIds.Clear();
         bodies.received.Clear();
         bodies.authoritativeStates.Clear();
@@ -689,6 +696,15 @@ public class WorldReplication : MonoBehaviour
                 else changedOtherBodyCount++;
             }
         }
+        if (fullSnapshot)
+        {
+            foreach (var id in advancedCrateRemovals) changedStates.Add(new WorldBodySnapshot(id, true, silentRemoval: true));
+        }
+        else
+        {
+            foreach (var id in pendingAdvancedCrateRemovals) changedStates.Add(new WorldBodySnapshot(id, true, silentRemoval: true));
+        }
+        pendingAdvancedCrateRemovals.Clear();
         MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.WorldSerializeBodies, bodySerializeStarted);
         var environmentSerializeStarted = MultiplayerPerformance.StartPhase();
         lastCapturedEnvironment = enviroment.CaptureEnvironment();
@@ -723,10 +739,19 @@ public class WorldReplication : MonoBehaviour
         }
     }
 
+    internal void RefreshBodySnapshot(Rigidbody2D body)
+    {
+        if (bodies.ids.TryGetValue(body, out var id)) lastSerializedBodyStates.Remove(id);
+    }
+
     private WorldBodySnapshot CaptureWorldBodyState(string id, Rigidbody2D body, bool awake)
     {
         var wireId = WireId(id);
-        if (body == null) return new WorldBodySnapshot(wireId, true);
+        if (body == null)
+        {
+            if (!ReferenceEquals(body, null)) bodies.RemoveMapProperties(body);
+            return new WorldBodySnapshot(wireId, true);
+        }
         DroppedWeapon dropped;
         droppedWeapons.TryGetValue(body, out dropped);
         var layout = bodies.BodyLayoutFor(body);
@@ -764,7 +789,10 @@ public class WorldReplication : MonoBehaviour
             vehicleEngineDisabled: vehicle != null && vehicle.engineDisabled,
             vehicleJointAttached: joint != null && joint.enabled,
             weaponId: dropped == null ? 0UL : NetworkWireId.FromString(dropped.stats == null ? "" : dropped.stats.name),
-            ammo: dropped == null ? 0 : dropped.ammoAmount);
+            ammo: dropped == null ? 0 : dropped.ammoAmount)
+        {
+            Properties = bodies.CaptureMapProperties(body, crate)
+        };
     }
 
     internal ulong WireId(string id)
@@ -860,7 +888,9 @@ public class WorldReplication : MonoBehaviour
                         if (pendingDestroyedWeaponPickups.TryGetValue(id, out pendingUntil) &&
                             Time.unscaledTime >= pendingUntil)
                             pendingDestroyedWeaponPickups.Remove(id);
-                        if (bodies.bodies.TryGetValue(id, out body) && body != null)
+                        if (bodies.bodies.TryGetValue(id, out body) && !ReferenceEquals(body, null))
+                            bodies.RemoveMapProperties(body);
+                        if (body != null)
                         {
                             if (IsGameplayOwned(body))
                             {
@@ -870,7 +900,7 @@ public class WorldReplication : MonoBehaviour
                             }
 
                             var crate = body.GetComponentInParent<CrateScript>();
-                            if (crate != null && crate.objOnDestroy != null)
+                            if (!snapshotBody.SilentRemoval && crate != null && crate.objOnDestroy != null)
                             {
                                 if (crate.crateDestroy != null)
                                     Sound.Play(crate.crateDestroy, crate.transform.position);
@@ -885,6 +915,11 @@ public class WorldReplication : MonoBehaviour
                             var objectToRemove = crate != null ? crate.gameObject : body.gameObject;
                             if (clientCreatedBodies.Remove(body))
                             {
+                                if (snapshotBody.SilentRemoval)
+                                {
+                                    bodies.RemoveWorldBody(body);
+                                    objectToRemove = body.transform.root.gameObject;
+                                }
                                 if (objectToRemove != null) Destroy(objectToRemove);
                             }
                             else if (objectToRemove != null)
@@ -975,6 +1010,7 @@ public class WorldReplication : MonoBehaviour
 
                     if (bodies.bodies.TryGetValue(id, out body) && body != null)
                     {
+                        if (snapshotBody.Properties is { } properties) bodies.ApplyMapProperties(body, properties);
                         bodies.received[body] = state;
                     }
                 }
@@ -1141,11 +1177,12 @@ public class WorldReplication : MonoBehaviour
             
             if (!bodies.bodies.TryGetValue(id, out body) || body == null)
                 continue;
-           
+            if (!body.gameObject.activeInHierarchy || LogicTickService.IsAdvancedJointBody(body)) continue;
+
             if (!bodies.IsInteractivePropBody(body) && !droneBodies.Contains(body) && !WorldBodyReplication.IsClientAuthorityJointBody(body))
                 continue;
 
-            if (body.bodyType == RigidbodyType2D.Kinematic) continue;
+            if (body.bodyType == RigidbodyType2D.Kinematic || !LoadDistanceSystem.IsSimulationEnabled(body)) continue;
            
             if (bodies.propAuthorities.TryGetValue(id, out var authority) && authority.expiresAt >= Time.unscaledTime && authority.peerId != peerId && !PlayerCarrySystem.IsCarriedPeer(authority.peerId))
                 continue;
@@ -1200,7 +1237,8 @@ public class WorldReplication : MonoBehaviour
         switch (type)
         {
             case InteractionType.StationUse:
-                StationRuntime.TryUse(packet.TargetId, peerId);
+            case InteractionType.LogicInteractionUse:
+                StationRuntime.TryUse(packet.TargetId, peerId, packet.SceneEpoch);
                 return;
 
             case InteractionType.ButtonActivate:
@@ -1232,6 +1270,9 @@ public class WorldReplication : MonoBehaviour
             case InteractionType.WeaponAmmoGet:
                 ApplyWeaponInteraction(peerId, id, packet);
                 return;
+            case InteractionType.WeaponPickupRequest:
+                weapons.HandlePickupRequest(this, peerId, id, packet);
+                return;
         }
     }
 
@@ -1251,7 +1292,7 @@ public class WorldReplication : MonoBehaviour
         if (remoteBody == null || !remoteBody.isAlive || !bodies.bodies.TryGetValue(id, out var rigidbody) || rigidbody == null)
             return;
 
-        if (MultiplayerSession.GunGameEnabled && remoteBody.isPlayer && type == InteractionType.WeaponPickup)
+        if (!DroppedWeaponReplication.PickupEnabled && remoteBody.isPlayer && type == InteractionType.WeaponPickup)
             return;
 
         var dropped = rigidbody.GetComponentInParent<DroppedWeapon>();
@@ -1260,6 +1301,9 @@ public class WorldReplication : MonoBehaviour
 
         if (type == InteractionType.WeaponPickup && (slot < 0 || slot >= remoteBody.weapons.Count || slot >= remoteBody.weaponAmmos.Count || dropped.stats == null))
             return;
+        if (type == InteractionType.WeaponPickup && (dropped.stats.slot != slot ||
+            !weapons.ConsumePickupReservation(peerId, remoteBody, dropped, packet))) return;
+        if (type == InteractionType.WeaponAmmoGet && weapons.IsPickupReserved(dropped)) return;
 
         if (type == InteractionType.WeaponAmmoGet && packet.ClientOwnsWeapon && dropped.stats != null && slot >= 0 && slot < remoteBody.weapons.Count)
             remoteBody.weapons[slot] = dropped.stats;
@@ -1316,7 +1360,6 @@ public class WorldReplication : MonoBehaviour
     private void ApplyWeaponPickup(BodyScript remoteBody, DroppedWeapon dropped, int slot, ulong prevWeaponId, int prevAmmo)
     {
         var pickedWeapon = dropped.stats;
-        var prevWeapon = remoteBody.weapons[slot];
 
         remoteBody.weapons[slot] = WeaponPresetProvider.FindWeaponPresetByNameHash(prevWeaponId);
         remoteBody.weaponAmmos[slot] = Mathf.Max(0, prevAmmo);
@@ -1327,13 +1370,16 @@ public class WorldReplication : MonoBehaviour
         remoteBody.weaponAmmos[slot] = 0;
         remoteBody.ChangeWeapon(slot);
 
-        if (prevWeapon == null)
-            Destroy(dropped.gameObject);
     }
 
     private void ApplyRemoteWorldInteraction(WorldInteractionPacket packet)
     {
-        if (packet.InteractionType == InteractionType.StationUsed)
+        if (packet.InteractionType == InteractionType.WeaponPickupDecision)
+        {
+            weapons.ReceivePickupDecision(packet);
+            return;
+        }
+        if (packet.InteractionType is InteractionType.StationUsed or InteractionType.LogicInteractionUsed)
         {
             StationRuntime.ApplyUsed(packet);
             return;
@@ -1599,17 +1645,10 @@ public class WorldReplication : MonoBehaviour
 
     private Rigidbody2D CreateRuntimeCrate(string id, byte prefabId, Vector2 position, float rotation)
     {
+        if (GameManager.main == null) return null;
         var prefabName = WorldCratePrefabIds.GetName(prefabId);
         if (prefabName == null) return null;
-        GameObject prefab = null;
-        foreach (var candidate in Resources.FindObjectsOfTypeAll<GameObject>())
-        {
-            if (candidate == null || candidate.scene.IsValid() ||
-                !string.Equals(CleanCloneName(candidate.name), prefabName, StringComparison.Ordinal) ||
-                candidate.GetComponentInChildren<CrateScript>(true) == null) continue;
-            prefab = candidate;
-            break;
-        }
+        var prefab = FindRuntimeCratePrefab(prefabName);
         if (prefab == null) return null;
         var created = Instantiate(prefab, position, Quaternion.Euler(0f, 0f, rotation));
         var body = created.GetComponentInChildren<Rigidbody2D>();
@@ -1625,6 +1664,30 @@ public class WorldReplication : MonoBehaviour
         bodies.interactivePropBodies.Add(body);
         bodies.MakeClientControlled(body);
         return body;
+    }
+
+    internal static GameObject? FindRuntimeCratePrefab(string prefabName)
+    {
+        var direct = Resources.Load<GameObject>("Building/" + prefabName);
+        if (direct != null && direct.GetComponentInChildren<CrateScript>(true) != null) return direct;
+        foreach (var candidate in Resources.FindObjectsOfTypeAll<GameObject>())
+        {
+            if (candidate == null || candidate.scene.IsValid() ||
+                !string.Equals(CleanCloneName(candidate.name), prefabName, StringComparison.Ordinal) ||
+                candidate.GetComponentInChildren<CrateScript>(true) == null) continue;
+            return candidate;
+        }
+        return null;
+    }
+
+    internal void RemoveAdvancedCrate(Rigidbody2D body)
+    {
+        if (!bodies.ids.TryGetValue(body, out var id)) return;
+        var wireId = WireId(id);
+        bodies.RemoveWorldBody(body);
+        lastSerializedBodyStates.Remove(id);
+        lastChangedBodyAt.Remove(id);
+        if (advancedCrateRemovals.Add(wireId)) pendingAdvancedCrateRemovals.Add(wireId);
     }
 
     internal struct State

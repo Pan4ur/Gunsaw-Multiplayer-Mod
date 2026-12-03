@@ -246,14 +246,15 @@ internal sealed class PropHuntDisguise : MonoBehaviour
         if (Time.unscaledTime >= gravityUntil) SetPhysical(false);
     }
 
-    internal void ApplyGravity(Vector2 point, Vector2 localPoint)
+    internal bool ApplyGravity(Vector2 point, Vector2 localPoint)
     {
-        if (body == null || !body.isAlive || Peer != MultiplayerSession.LocalPeerId) return;
+        if (body == null || !body.isAlive || Peer != MultiplayerSession.LocalPeerId) return false;
         gravityUntil = Time.unscaledTime + 0.2f;
         SetPhysical(true);
         var force = Vector2.ClampMagnitude(point - physics.position, 5f);
         physics.AddForceAtPosition(force * 100f, physics.transform.TransformPoint(localPoint));
         physics.angularVelocity *= 0.96f;
+        return true;
     }
 
     internal float DistanceFrom(Vector2 point) => hitboxes.Length == 0 ? float.PositiveInfinity :

@@ -11,7 +11,11 @@ internal enum InteractionType : byte
     LampBreak = 10,
     WorldHistoryRequest = 11,
     StationUse = 12,
-    StationUsed = 13
+    StationUsed = 13,
+    LogicInteractionUse = 14,
+    LogicInteractionUsed = 15,
+    WeaponPickupRequest = 16,
+    WeaponPickupDecision = 17
 }
 
 internal readonly struct WorldInteractionPacket : IGamePacket
@@ -28,9 +32,12 @@ internal readonly struct WorldInteractionPacket : IGamePacket
     internal readonly float Damage;
     internal readonly bool Manual;
     internal readonly bool Collision;
+    internal readonly int? SceneEpoch;
+    internal readonly int PickupRequestId;
 
     public WorldInteractionPacket(InteractionType type, ulong targetId, int weaponSlot = 0, ulong previousWeaponId = 0, int previousAmmo = 0,
-        bool clientOwnsWeapon = false, float positionX = 0f, float positionY = 0f, float positionZ = 0f, float damage = 0f, bool manual = false, bool collision = false)
+        bool clientOwnsWeapon = false, float positionX = 0f, float positionY = 0f, float positionZ = 0f, float damage = 0f,
+        bool manual = false, bool collision = false, int? sceneEpoch = null, int pickupRequestId = 0)
     {
         InteractionType = type;
         TargetId = targetId;
@@ -44,6 +51,8 @@ internal readonly struct WorldInteractionPacket : IGamePacket
         Damage = damage;
         Manual = manual;
         Collision = collision;
+        SceneEpoch = sceneEpoch;
+        PickupRequestId = pickupRequestId;
     }
 
     public PacketType Type => PacketType.WorldInteraction;
@@ -60,6 +69,17 @@ internal readonly struct WorldInteractionPacket : IGamePacket
             case InteractionType.ButtonActivate:
             case InteractionType.DoorActivate:
                 return;
+            case InteractionType.LogicInteractionUse:
+                writer.WriteInt32(SceneEpoch ?? throw new InvalidOperationException("Interaction requires a scene epoch."));
+                return;
+            case InteractionType.WeaponPickupRequest:
+            case InteractionType.WeaponPickupDecision:
+                WritePickupIdentity(ref writer);
+                if (InteractionType == InteractionType.WeaponPickupDecision) writer.WriteBoolean(Manual);
+                return;
+            case InteractionType.LogicInteractionUsed:
+                writer.WriteInt32(SceneEpoch ?? throw new InvalidOperationException("Interaction requires a scene epoch."));
+                goto case InteractionType.StationUsed;
             case InteractionType.StationUsed:
                 writer.WriteUInt16((ushort)WeaponSlot);
                 writer.WriteBoolean(Manual);
@@ -89,8 +109,15 @@ internal readonly struct WorldInteractionPacket : IGamePacket
                 writer.WriteBoolean(ClientOwnsWeapon);
                 writer.WriteSingle(PositionX);
                 writer.WriteSingle(PositionY);
+                if (InteractionType == InteractionType.WeaponPickup && PickupRequestId > 0) WritePickupIdentity(ref writer);
                 return;
         }
+    }
+
+    private void WritePickupIdentity(ref PacketWriter writer)
+    {
+        writer.WriteInt32(SceneEpoch ?? throw new InvalidOperationException("Pickup requires a scene epoch."));
+        writer.WriteInt32(PickupRequestId);
     }
 
     internal static WorldInteractionPacket Read(ref PacketReader reader)
@@ -100,6 +127,24 @@ internal readonly struct WorldInteractionPacket : IGamePacket
         switch (operation)
         {
             case InteractionType.StationUse: return new WorldInteractionPacket(operation, targetId);
+            case InteractionType.LogicInteractionUse:
+                if (reader.Remaining != sizeof(int)) throw new InvalidDataException("Invalid interaction request length.");
+                return new WorldInteractionPacket(operation, targetId, sceneEpoch: reader.ReadInt32());
+            case InteractionType.WeaponPickupRequest:
+            case InteractionType.WeaponPickupDecision:
+                if (targetId == 0 || reader.Remaining != (operation == InteractionType.WeaponPickupRequest ? 8 : 9))
+                    throw new InvalidDataException("Invalid pickup request.");
+                var pickupEpoch = reader.ReadInt32();
+                var request = reader.ReadInt32();
+                if (request <= 0) throw new InvalidDataException("Invalid pickup request ID.");
+                return new WorldInteractionPacket(operation, targetId,
+                    manual: operation == InteractionType.WeaponPickupDecision && reader.ReadBoolean(),
+                    sceneEpoch: pickupEpoch, pickupRequestId: request);
+            case InteractionType.LogicInteractionUsed:
+                if (reader.Remaining != 15) throw new InvalidDataException("Invalid interaction state length.");
+                var epoch = reader.ReadInt32();
+                return new WorldInteractionPacket(operation, targetId, weaponSlot: reader.ReadUInt16(), manual: reader.ReadBoolean(),
+                    previousAmmo: reader.ReadInt32(), damage: reader.ReadSingle(), sceneEpoch: epoch);
             case InteractionType.StationUsed: return new WorldInteractionPacket(operation, targetId, weaponSlot: reader.ReadUInt16(), manual: reader.ReadBoolean(), previousAmmo: reader.ReadInt32(), damage: reader.ReadSingle());
             case InteractionType.ButtonActivate: return new WorldInteractionPacket(InteractionType.ButtonActivate, targetId);
             case InteractionType.DoorActivate: return new WorldInteractionPacket(InteractionType.DoorActivate, targetId);
@@ -108,7 +153,21 @@ internal readonly struct WorldInteractionPacket : IGamePacket
             case InteractionType.DroneDamage: return new WorldInteractionPacket(InteractionType.DroneDamage, targetId, damage: reader.ReadSingle());
             case InteractionType.LampBreak: return new WorldInteractionPacket(InteractionType.LampBreak, targetId, positionX: reader.ReadSingle(), positionY: reader.ReadSingle());
             case InteractionType.WorldHistoryRequest: return new WorldInteractionPacket(operation, targetId);
-            case InteractionType.WeaponPickup: return new WorldInteractionPacket(InteractionType.WeaponPickup, targetId, reader.ReadInt32(), reader.ReadUInt64(), reader.ReadInt32(), reader.ReadBoolean(), reader.ReadSingle(), reader.ReadSingle());
+            case InteractionType.WeaponPickup:
+                var slot = reader.ReadInt32();
+                var previousWeapon = reader.ReadUInt64();
+                var previousAmmo = reader.ReadInt32();
+                var ownsWeapon = reader.ReadBoolean();
+                var x = reader.ReadSingle();
+                var y = reader.ReadSingle();
+                if (reader.Remaining == 0)
+                    return new WorldInteractionPacket(operation, targetId, slot, previousWeapon, previousAmmo, ownsWeapon, x, y);
+                if (reader.Remaining != 8) throw new InvalidDataException("Invalid weapon pickup length.");
+                var controlledEpoch = reader.ReadInt32();
+                var controlledRequest = reader.ReadInt32();
+                if (controlledRequest <= 0) throw new InvalidDataException("Invalid pickup request ID.");
+                return new WorldInteractionPacket(operation, targetId, slot, previousWeapon, previousAmmo, ownsWeapon, x, y,
+                    sceneEpoch: controlledEpoch, pickupRequestId: controlledRequest);
             case InteractionType.WeaponAmmoGet: return new WorldInteractionPacket(InteractionType.WeaponAmmoGet, targetId, reader.ReadInt32(), reader.ReadUInt64(), reader.ReadInt32(), reader.ReadBoolean(), reader.ReadSingle(), reader.ReadSingle());
             case InteractionType.WeaponDrop: return new WorldInteractionPacket(InteractionType.WeaponDrop, 0UL, reader.ReadInt32(), reader.ReadUInt64(), reader.ReadInt32(), reader.ReadBoolean() ? false : false, reader.ReadSingle(), reader.ReadSingle());
             

@@ -18,10 +18,18 @@ internal abstract class StationRuntime : MonoBehaviour
     internal static bool HasCooldowns => stations.Values.Any(station => station != null && station.CooldownRemaining > 0f);
     internal float CooldownRemaining => Mathf.Max(0f, readyAt - Time.unscaledTime);
     protected virtual float PromptHeight => 1.2f;
+    protected virtual float RadiusSquared => UseDistanceSquared;
+    protected virtual bool EpochScoped => false;
+    protected bool HasUsePrompt { get; private set; }
+    protected SpriteRenderer? UseIcon => useIcon;
     internal Vector3 PromptPosition => transform.position + Vector3.up * PromptHeight;
 
     protected bool AvailableFor(ushort peerId) =>
         !MultiplayerSession.PropHuntEnabled && !(oneTimeUse && HasUsed(peerId)) && CooldownRemaining <= 0f;
+
+    protected virtual bool CanOffer(BodyScript body, ushort peerId) => true;
+    protected virtual bool TryAuthorize(BodyScript body, ushort peerId) => true;
+    protected virtual Vector2 PositionOf(BodyScript body, ushort peerId) => body.transform.position;
 
     private bool HasUsed(ushort peerId) =>
         usedPlayers.TryGetValue(peerId, out var usedSession) &&
@@ -62,12 +70,12 @@ internal abstract class StationRuntime : MonoBehaviour
             return null;
 
         StationRuntime? nearest = null;
-        var distance = UseDistanceSquared;
+        var distance = float.PositiveInfinity;
         foreach (var station in stations.Values)
         {
             if (station == null || !station.isActiveAndEnabled || !station.AvailableFor(MultiplayerSession.LocalPeerId)) continue;
             var squared = ((Vector2)(body.transform.position - station.transform.position)).sqrMagnitude;
-            if (squared >= distance) 
+            if (!(squared < distance && squared < station.RadiusSquared) || !station.CanOffer(body, MultiplayerSession.LocalPeerId))
                 continue;
             
             nearest = station;
@@ -82,14 +90,16 @@ internal abstract class StationRuntime : MonoBehaviour
             return;
         
         requestedAt = Time.unscaledTime;
+        var epoch = EpochScoped ? (int?)MultiplayerSession.CurrentSceneEpoch : null;
         if (MultiplayerSession.IsConnected && !MultiplayerSession.IsHost)
-            MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.StationUse, id), MultiplayerSession.HostPeerId);
-        else TryUse(id, MultiplayerSession.LocalPeerId);
+            MultiplayerSession.Send(new WorldInteractionPacket(EpochScoped ? InteractionType.LogicInteractionUse : InteractionType.StationUse,
+                id, sceneEpoch: epoch), MultiplayerSession.HostPeerId);
+        else TryUse(id, MultiplayerSession.LocalPeerId, epoch);
     }
 
-    protected void LateUpdate()
+    protected virtual void LateUpdate()
     {
-        var nearby = Nearby() == this;
+        var nearby = HasUsePrompt = Nearby() == this;
         if (useIcon == null)
         {
             var source = PlayerScript.player == null ? null : PlayerScript.player.buttonKeyIcon;
@@ -105,16 +115,21 @@ internal abstract class StationRuntime : MonoBehaviour
         useIcon.enabled = nearby;
     }
 
-    internal static void TryUse(ulong stationId, ushort peerId)
+    private bool MatchesEpoch(int? epoch) => EpochScoped == epoch.HasValue
+        && (!epoch.HasValue || LogicTickService.IsLoadedMapEpoch(epoch.Value, gameObject.scene.handle));
+
+    internal static void TryUse(ulong stationId, ushort peerId, int? epoch = null)
     {
-        if (!stations.TryGetValue(stationId, out var station) || station == null || !station.isActiveAndEnabled || !station.AvailableFor(peerId)) 
+        if (!LogicTickService.CanSimulate || !stations.TryGetValue(stationId, out var station) || station == null
+            || !station.isActiveAndEnabled || !station.MatchesEpoch(epoch) || !station.AvailableFor(peerId))
             return;
         
         var body = BodyFor(peerId);
-        if (body == null || !body.isAlive || !body.IsConsc() || !(((Vector2)(body.transform.position - station.transform.position)).sqrMagnitude <= UseDistanceSquared)) 
-            return;
+        if (body == null || !body.isAlive || !body.IsConsc()) return;
+        var distance = (station.PositionOf(body, peerId) - (Vector2)station.transform.position).sqrMagnitude;
+        if (!(distance <= station.RadiusSquared) || !station.CanOffer(body, peerId) || !station.TryAuthorize(body, peerId)) return;
 
-        var packet = new WorldInteractionPacket(InteractionType.StationUsed, stationId, weaponSlot: peerId, previousAmmo: station.useCount + 1, damage: station.cooldown, manual: true);
+        var packet = station.UsedPacket(peerId, station.useCount + 1, station.cooldown, true);
         ApplyUsed(packet);
         if (MultiplayerSession.IsConnected) 
             MultiplayerSession.Send(packet);
@@ -122,7 +137,8 @@ internal abstract class StationRuntime : MonoBehaviour
 
     internal static void ApplyUsed(WorldInteractionPacket packet)
     {
-        if (!stations.TryGetValue(packet.TargetId, out var station) || station == null || packet.PreviousAmmo < station.useCount || packet.PreviousAmmo <= 0 ||
+        if (!stations.TryGetValue(packet.TargetId, out var station) || station == null || !station.MatchesEpoch(packet.SceneEpoch)
+            || packet.PreviousAmmo < station.useCount || packet.PreviousAmmo <= 0 ||
             (packet.Manual && packet.PreviousAmmo == station.useCount) || float.IsNaN(packet.Damage) || float.IsInfinity(packet.Damage) || packet.Damage < 0f)
             return;
 
@@ -149,8 +165,14 @@ internal abstract class StationRuntime : MonoBehaviour
     {
         foreach (var station in stations.Values)
             if (station != null && station.useCount > 0)
-                MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.StationUsed, station.id, weaponSlot: station.HasUsed(peerId) ? peerId : 0, previousAmmo: station.useCount, damage: station.CooldownRemaining), peerId);
+                MultiplayerSession.Send(station.UsedPacket(station.HasUsed(peerId) ? peerId : (ushort)0,
+                    station.useCount, station.CooldownRemaining, false), peerId);
     }
+
+    private WorldInteractionPacket UsedPacket(ushort peerId, int uses, float remaining, bool manual) =>
+        new(EpochScoped ? InteractionType.LogicInteractionUsed : InteractionType.StationUsed, id, weaponSlot: peerId,
+            previousAmmo: uses, damage: remaining, manual: manual,
+            sceneEpoch: EpochScoped ? MultiplayerSession.CurrentSceneEpoch : null);
 
     protected virtual void OnDestroy()
     {

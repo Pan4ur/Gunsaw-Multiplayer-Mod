@@ -4,7 +4,8 @@ public enum CustomPropFieldType
 {
     Text,
     Integer,
-    Float
+    Float,
+    Boolean
 }
 
 public enum CustomPropCategory
@@ -14,7 +15,8 @@ public enum CustomPropCategory
     Enemy,
     Decor,
     Misc,
-    Trigger
+    Trigger,
+    AdvancedLogic
 }
 
 public sealed class CustomPropField
@@ -24,6 +26,8 @@ public sealed class CustomPropField
     public CustomPropFieldType Type;
     public Func<object, string> Read;
     public Action<object, string> Write;
+    internal string? ExpectedType;
+    internal bool IsValueInput;
     public string SecondaryPlaceholder;
     public CustomPropFieldType SecondaryType;
     public Func<object, string> ReadSecondary;

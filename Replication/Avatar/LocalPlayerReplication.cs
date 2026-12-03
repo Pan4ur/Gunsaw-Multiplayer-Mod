@@ -4,7 +4,7 @@ using UnityEngine.SceneManagement;
 using static NetworkAvatarManager;
 using static NetworkAvatarUtilities;
 
-internal sealed class LocalPlayerReplication : NetworkAvatarReplication
+internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
 {
     internal static string selectedCharacterPrefab = "";
     internal static string SelectedCharacterPrefab => string.IsNullOrEmpty(selectedCharacterPrefab) ? PlayerPrefs.GetString("charPrefab") : selectedCharacterPrefab;
@@ -40,6 +40,9 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
     internal ushort outgoingGrabPeerId;
     private GrabCommand incomingGrab;
     private float incomingGrabUntil;
+    private ushort incomingGrabber, appliedGrabber;
+    private BodyScript? grabbedBody;
+    private float appliedGrabUntil;
     private BodyScript localVehicleBody;
     private VehicleBase localVehicle;
     private bool localVehicleLocked;
@@ -54,6 +57,7 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
     private Vector3 localDeathPosition;
     private bool localWasAlive = true;
     private int remainingLives;
+    private bool mapLives;
     private int livesRule = -1;
     private BodyScript dropWeaponBody;
     private bool originalDropWeapon;
@@ -65,6 +69,47 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
     public ushort spectatorPeerId;
     internal bool spectating;
     internal static bool IsSpectating => Instance != null && Instance.spectating && !Instance.CanRespawn;
+    private readonly Queue<(PlayerDamageSample Sample, float Expires)> recentDamage = new();
+    private BodyScript? damageBody;
+    private int damageEpoch;
+    private uint damageSequence;
+
+    internal void RecordDamage(BodyScript body, float before, ushort attacker, string attackerName, string weapon, short limb)
+    {
+        if (!LogicTickService.NeedsPlayerDamage) return;
+        var after = body.health;
+        if (!(before > after) || Math.Abs(before) > 1000000f || Math.Abs(after) > 1000000f) return;
+        RefreshDamageHistory(body);
+        if (recentDamage.Count == PlayerDamageSample.Limit) recentDamage.Dequeue();
+        var session = attacker == MultiplayerSession.LocalPeerId ? MultiplayerSession.LocalSessionSequence
+            : MultiplayerSession.TryGetPeerSession(attacker, out _, out var peerSession) ? peerSession : 0;
+        recentDamage.Enqueue((new PlayerDamageSample(++damageSequence, before, after, attacker,
+            attackerName.Length <= 128 ? attackerName : "", weapon.Length <= 128 ? weapon : "", limb, session),
+            Time.unscaledTime + 1f));
+    }
+
+    internal PlayerDamageSample[] DamageSamples(BodyScript body)
+    {
+        if (recentDamage.Count == 0) return [];
+        RefreshDamageHistory(body);
+        if (recentDamage.Count == 0) return [];
+        var samples = new PlayerDamageSample[recentDamage.Count];
+        var index = 0;
+        foreach (var damage in recentDamage) samples[index++] = damage.Sample;
+        return samples;
+    }
+
+    private void RefreshDamageHistory(BodyScript body)
+    {
+        var epoch = MultiplayerSession.CurrentSceneEpoch;
+        if (body != damageBody || epoch != damageEpoch)
+        {
+            recentDamage.Clear();
+            damageBody = body;
+            damageEpoch = epoch;
+        }
+        while (recentDamage.Count > 0 && recentDamage.Peek().Expires < Time.unscaledTime) recentDamage.Dequeue();
+    }
 
     internal PlayerSnapshotPacket Serialize(int sequence, BodyScript body)
     {
@@ -174,7 +219,12 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
                 pendingStatePacket = new PlayerStatePacket(health, isAlive, stamina, controlState, canBeGrabbed,
                     burnIntensity, hasNoLegs, isDecapitated, weaponSlot, weaponAmmo, inventoryIds, inventoryChanged,
                     weaponLaserState, scarfState, includeVisualState, packetVisualState, deathCause,
-                    body.susnessMult, body.characterScale, limbStates, tailBaseStates, tailStates);
+                    body.susnessMult, body.characterScale, limbStates, tailBaseStates, tailStates, AppliedGrabber(body), player.observed,
+                    MapReadableLives, LogicTickService.NeedsPlayerAim ? body.targetLookPos : (Vector2?)null,
+                    MultiplayerSession.CurrentSceneEpoch, MultiplayerSession.IsHost || !LogicTickService.NeedsPlayerDamage ? null : DamageSamples(body),
+                    !MultiplayerSession.IsHost && LogicTickService.NeedsPlayerMotion && body.rb != null
+                        ? new PlayerMotionSample(body.transform.position, body.rb.velocity, body.transform.eulerAngles.z, body.rb.angularVelocity)
+                        : (PlayerMotionSample?)null);
             }
             var specialLinesVisible = levitatorLaserState.Visible || crystalTongueState.Visible;
             if (specialLinesVisible || specialLinesWereVisible)
@@ -412,7 +462,8 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         if (PropHuntSystem.Enabled && !PropHuntSystem.IsHunter(senderId)) return;
         if (!MultiplayerSession.CanGrabPlayers || !packet.IsGrabbing)
         {
-            incomingGrabUntil = 0f;
+            if (incomingGrabber == senderId) incomingGrabUntil = 0f;
+            if (appliedGrabber == senderId) appliedGrabUntil = 0f;
             return;
         }
         if (PropHuntSystem.Enabled && (packet.PartKind != 3 || !PropHuntSystem.CanUseGravity(NetworkAvatarManager.RemoteBodyForPeer(senderId)) ||
@@ -427,9 +478,14 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         if (!NetworkAvatarUtilities.IsFinite(command.Point.x) || !NetworkAvatarUtilities.IsFinite(command.Point.y) ||
             !NetworkAvatarUtilities.IsFinite(command.LocalPoint.x) || !NetworkAvatarUtilities.IsFinite(command.LocalPoint.y)) return;
         incomingGrab = command;
+        incomingGrabber = senderId;
         incomingGrabUntil = Time.unscaledTime + 0.15f;
         RecordGrabSource(PlayerScript.player?.bodyScript, NetworkAvatarManager.GetOrCreateReplica(senderId)?.remoteBody);
     }
+
+    internal ushort AppliedGrabber(BodyScript body) =>
+        grabbedBody == body && body.isAlive && Time.unscaledTime < appliedGrabUntil && MultiplayerSession.CanGrabPlayers
+            ? appliedGrabber : (ushort)0;
 
     private void ApplyIncomingGrab()
     {
@@ -439,16 +495,22 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         if (body == null || !CanGrabBody(body)) { incomingGrabUntil = 0f; return; }
         if (PropHuntSystem.Enabled && incomingGrab.Kind == 3)
         {
-            body.GetComponent<PropHuntDisguise>()?.ApplyGravity(incomingGrab.Point, incomingGrab.LocalPoint);
-            return;
+            var disguise = body.GetComponent<PropHuntDisguise>();
+            if (disguise == null || !disguise.ApplyGravity(incomingGrab.Point, incomingGrab.LocalPoint)) return;
         }
-        var rigidbody = ResolveLocalPart(body, incomingGrab.Kind, incomingGrab.Index);
-        if (rigidbody == null || !rigidbody.simulated) return;
-        var force = incomingGrab.Point - rigidbody.position;
-        if (force.magnitude > 5f) force = force.normalized * 5f;
-        rigidbody.AddForceAtPosition(force * 100f, rigidbody.transform.TransformPoint(incomingGrab.LocalPoint));
-        rigidbody.angularVelocity *= 0.96f;
-        if (force.magnitude > 2f && body.controlState == 0) body.EnterHalfControl();
+        else
+        {
+            var rigidbody = ResolveLocalPart(body, incomingGrab.Kind, incomingGrab.Index);
+            if (rigidbody == null || !rigidbody.simulated) return;
+            var force = incomingGrab.Point - rigidbody.position;
+            if (force.magnitude > 5f) force = force.normalized * 5f;
+            rigidbody.AddForceAtPosition(force * 100f, rigidbody.transform.TransformPoint(incomingGrab.LocalPoint));
+            rigidbody.angularVelocity *= 0.96f;
+            if (force.magnitude > 2f && body.controlState == 0) body.EnterHalfControl();
+        }
+        grabbedBody = body;
+        appliedGrabber = incomingGrabber;
+        appliedGrabUntil = incomingGrabUntil;
     }
 
     private void UpdateLocalVehicleLock()
@@ -570,7 +632,7 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         if (livesRule != MultiplayerSession.NumberOfLives)
         {
             livesRule = MultiplayerSession.NumberOfLives;
-            remainingLives = exhaustedLivesLobbies.Contains(MultiplayerSession.LobbyId) ? 0 : livesRule;
+            if (!mapLives) remainingLives = exhaustedLivesLobbies.Contains(MultiplayerSession.LobbyId) ? 0 : livesRule;
         }
         if (scene.handle != localSpawnScene)
         {
@@ -579,13 +641,16 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
             localDeathPosition = localSpawnPosition;
             localWasAlive = body.isAlive;
             respawnAt = -1f;
-            remainingLives = exhaustedLivesLobbies.Contains(MultiplayerSession.LobbyId) ? 0 : MultiplayerSession.NumberOfLives;
+            ClearAutomaticRespawn();
+            if (!mapLives)
+                remainingLives = exhaustedLivesLobbies.Contains(MultiplayerSession.LobbyId) ? 0 : MultiplayerSession.NumberOfLives;
         }
 
         if (body.isAlive)
         {
+            ClearAutomaticRespawn();
             localWasAlive = true;
-            if (MultiplayerSession.NumberOfLives > 0 && remainingLives == 0)
+            if (HasLimitedLives && remainingLives == 0)
             {
                 localWasAlive = false;
                 body.Death();
@@ -597,10 +662,11 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
 
         if (localWasAlive)
         {
+            ClearAutomaticRespawn();
             localWasAlive = false;
             localDeathPosition = body.transform.position;
-            if (MultiplayerSession.NumberOfLives > 0) remainingLives = Mathf.Max(0, remainingLives - 1);
-            if (remainingLives == 0) exhaustedLivesLobbies.Add(MultiplayerSession.LobbyId);
+            if (HasLimitedLives) remainingLives = Mathf.Max(0, remainingLives - 1);
+            if (!mapLives && remainingLives == 0) exhaustedLivesLobbies.Add(MultiplayerSession.LobbyId);
             respawnAt = CanRespawn
                 ? Time.unscaledTime + MultiplayerSession.RespawnTimeSeconds
                 : -1f;
@@ -609,7 +675,7 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         if (CanRespawn)
         {
             if (respawnAt >= 0f && Time.unscaledTime >= respawnAt)
-                RespawnLocalPlayer(player, body);
+                TryAutomaticRespawn(player, body);
         }
         else
         {
@@ -648,8 +714,31 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         }
     }
 
-    public bool CanRespawn => MultiplayerSession.AllowRespawn &&
-        (MultiplayerSession.NumberOfLives == 0 || remainingLives > 0);
+    private bool HasLimitedLives => mapLives || MultiplayerSession.NumberOfLives > 0;
+    private bool RespawnAllowed => MultiplayerSession.AllowRespawn && (!HasLimitedLives || remainingLives > 0);
+    public bool CanRespawn => RespawnAllowed && cancelledAutoRespawnBody == null;
+
+    internal static int MapReadableLives => Instance != null && Instance.HasLimitedLives ? Instance.remainingLives : -1;
+
+    internal static bool SetLivesFromMap(BodyScript body, int count)
+    {
+        var replication = Instance;
+        if (!MultiplayerSession.IsActive || replication == null || PlayerScript.player?.bodyScript != body)
+            return false;
+        replication.mapLives = true;
+        replication.remainingLives = count;
+        if (!body.isAlive && !replication.localWasAlive && replication.CanRespawn && replication.respawnAt < 0f)
+            replication.respawnAt = Time.unscaledTime + MultiplayerSession.RespawnTimeSeconds;
+        return true;
+    }
+
+    internal static void ClearMapLives()
+    {
+        var replication = Instance;
+        if (replication == null || !replication.mapLives) return;
+        replication.mapLives = false;
+        replication.livesRule = -1;
+    }
 
     internal void UpdateSpectator(PlayerScript player)
     {
@@ -740,14 +829,37 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         if (player.crossLine != null) player.crossLine.gameObject.SetActive(true);
     }
 
-    private void RespawnLocalPlayer(PlayerScript player, BodyScript oldBody)
+    internal static bool RespawnFromMap(BodyScript body, Vector2? position)
+    {
+        var replication = Instance;
+        var player = PlayerScript.player;
+        if (!MultiplayerSession.IsActive || replication == null || player == null || player.bodyScript != body
+            || body.isAlive || replication.localWasAlive || !replication.RespawnAllowed
+            || replication.localSpawnScene != body.gameObject.scene.handle || replication.localRespawnPending) return false;
+        replication.RespawnLocalPlayer(player, body, position);
+        return player.bodyScript != body;
+    }
+
+    internal static bool RestoreBodyFromMap(BodyScript body)
+    {
+        var replication = Instance;
+        var player = PlayerScript.player;
+        if (replication == null || player == null || player.bodyScript != body || !body.isAlive || body.inVehicle
+            || replication.localRespawnPending || PlayerCarrySystem.IsLocalTarget || PlayerCarrySystem.IsLocalCarrier) return false;
+        player.levit?.UnGrab();
+        replication.RespawnLocalPlayer(player, body, body.transform.position, preserveInventory: true);
+        return player.bodyScript != body;
+    }
+
+    private void RespawnLocalPlayer(PlayerScript player, BodyScript oldBody, Vector2? scriptedPosition = null, bool preserveInventory = false)
     {
         if (localRespawnPending) return;
         localRespawnPending = true;
         var generation = ++localRespawnGeneration;
         respawnAt = -1f;
         localRespawnProtectionUntil = Time.unscaledTime + RespawnProtectionSeconds;
-        var prefabPath = string.IsNullOrEmpty(selectedCharacterPrefab) ? PlayerPrefs.GetString("charPrefab") : selectedCharacterPrefab;
+        var prefabPath = preserveInventory ? ResolveLocalCharacterPrefab(oldBody)
+            : AdvancedLogicPlayerActions.RespawnCharacterPrefab ?? SelectedCharacterPrefab;
         var prefab = string.IsNullOrEmpty(prefabPath) ? null : Resources.Load<GameObject>(prefabPath);
         if (prefab == null)
         {
@@ -757,7 +869,7 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         }
         EnsureRespawnWeaponSlots(oldBody);
 
-        var position = ResolveRespawnPosition(oldBody);
+        var position = scriptedPosition is Vector2 destination ? (Vector3)destination : ResolveRespawnPosition(oldBody);
         pendingRespawnLoadoutSource = prefab.GetComponentInChildren<BodyScript>(true);
         var avatar = Instantiate(prefab, position, Quaternion.identity);
 
@@ -775,7 +887,7 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         LobbyHealthRule.Apply(newBody, MultiplayerSession.HealthFactor, pendingRespawnLoadoutSource.health * 2f);
         ReviveRespawnBody(newBody);
         newBody.isPlayer = true;
-        newBody.team = "goodguys";
+        newBody.team = preserveInventory ? oldBody.team : "goodguys";
         newBody.crateDamage = true;
         newBody.healthRegen = newBody.regenOnSwap;
         LobbyRegenRule.Apply(newBody, MultiplayerSession.RegenFactor);
@@ -808,14 +920,14 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         localGlobalBody = newBody.transform;
         RestoreLocalPlayerSingleton();
         localWasAlive = true;
-        StartCoroutine(FinalizeLocalRespawn(newBody, oldBody, generation));
+        StartCoroutine(FinalizeLocalRespawn(newBody, oldBody, generation, preserveInventory));
 
         if (ScreenFXManager.main != null) ScreenFXManager.main.Teleported();
 
         Sound.Play(EmbeddedAudioLoader.RespawnSound, position, true, false);
     }
 
-    private IEnumerator FinalizeLocalRespawn(BodyScript newBody, BodyScript oldBody, int generation)
+    private IEnumerator FinalizeLocalRespawn(BodyScript newBody, BodyScript oldBody, int generation, bool preserveInventory)
     {
         yield return null;
         try
@@ -841,7 +953,7 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
             LobbyRegenRule.Apply(newBody, MultiplayerSession.RegenFactor);
             LobbyHealthRule.RestoreFull(newBody);
             newBody.isPlayer = true;
-            newBody.team = "goodguys";
+            newBody.team = preserveInventory && oldBody != null ? oldBody.team : "goodguys";
 
             if (newBody.isInWater)
                 newBody.EnterHalfControl();
@@ -857,13 +969,31 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
             newBody.OnWeaponChanged.AddListener(localPlayerInstance.BodyWeaponChanged);
             newBody.OnDeath.AddListener(localPlayerInstance.OnDied);
             newBody.OnAmmoChanged.AddListener(localPlayerInstance.BodyAmmoChanged);
+            if (preserveInventory && oldBody != null)
+            {
+                newBody.weapons = new List<WeaponPreset>(oldBody.weapons);
+                newBody.weaponAmmos = new List<int>(oldBody.weaponAmmos);
+                newBody.ammoAmount = oldBody.ammoAmount == null ? new List<int>() : new List<int>(oldBody.ammoAmount);
+                var slot = oldBody.currentWeapon;
+                if (!oldBody.unarmed && slot >= 0 && slot < newBody.weapons.Count && newBody.weapons[slot] != null)
+                {
+                    if (oldBody.weapon != null) newBody.weaponAmmos[slot] = oldBody.weapon.ammo;
+                    newBody.ChangeWeapon(slot);
+                }
+                else newBody.ChangeToUnarmed();
+                startingLoadoutAppliedBody = newBody;
+                startingAmmoAppliedBody = newBody;
+                pendingRespawnLoadoutSource = null;
+                forceFullInventoryUntil = Time.unscaledTime + 0.5f;
+                nextFullInventory = 0f;
+            }
             localPlayerInstance.BodyWeaponChanged();
             localPlayerInstance.BodyAmmoChanged();
             localPlayerInstance.curHealthShow = newBody.health;
             localPlayerInstance.curStaminaShow = newBody.stamina;
             RebindLimbDamageIndicators(localPlayerInstance, newBody, oldBody);
             localPlayerInstance.UnDie();
-            pendingRespawnLoadoutBody = MultiplayerSession.IsInLobby ? newBody : null;
+            pendingRespawnLoadoutBody = MultiplayerSession.IsInLobby && !preserveInventory ? newBody : null;
             if (CameraFollow.cam != null) CameraFollow.cam.target = newBody.transform;
             localRespawnProtectionUntil = MultiplayerSession.IsInLobby ? Time.unscaledTime + RespawnProtectionSeconds : -1f;
             if (localPlayerInstance.bloodBars != null)
@@ -1263,6 +1393,7 @@ internal sealed class LocalPlayerReplication : NetworkAvatarReplication
         spectating = false;
         spectatorPeerId = 0;
         respawnAt = -1f;
+        ClearAutomaticRespawn();
         localRespawnProtectionUntil = -1f;
         startingLoadoutAppliedBody = null;
         startingAmmoAppliedBody = null;

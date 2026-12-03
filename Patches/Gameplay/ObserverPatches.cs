@@ -33,7 +33,7 @@ internal static class ObserverTargetPatch
 {
     private static void Prefix(PlayerScript __instance, out bool __state)
     {
-        __state = MultiplayerSession.IsInLobby && __instance.observed;
+        __state = (MultiplayerSession.IsInLobby || ObserverSystem.IsScripted(__instance)) && __instance.observed;
         if (!__state) return;
         __instance.sequence2Index = 0;
         __instance.observed = false;

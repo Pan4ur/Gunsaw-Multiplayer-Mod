@@ -4,10 +4,13 @@ using UnityEngine;
 [Serializable]
 internal sealed class CustomPropPayload
 {
-    public int version = 1;
+    internal const int CurrentVersion = 1;
+    public int version = CurrentVersion;
     public string uid;
     public string type;
     public string data;
+    public string? name;
+    public string? note;
 }
 
 internal sealed class CustomPropInstance
@@ -17,6 +20,10 @@ internal sealed class CustomPropInstance
     internal string Uid;
     internal string TypeId;
     internal object Data;
+    internal int PayloadVersion = CustomPropPayload.CurrentVersion;
+    internal bool UnsupportedConfiguration;
+    internal string Name = "";
+    internal string Note = "";
     internal Vector2 Position;
     internal float Rotation;
     internal Vector2 Size = DefaultSize;

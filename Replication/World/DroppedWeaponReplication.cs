@@ -1,6 +1,6 @@
 using UnityEngine;
 
-public class DroppedWeaponReplication
+public partial class DroppedWeaponReplication
 {
     internal float nextDroppedWeaponIndicatorUpdate;
     
@@ -35,26 +35,28 @@ public class DroppedWeaponReplication
     
     internal void QueueWeaponInteraction(DroppedWeapon dropped, BodyScript body, InteractionType type)
     {
+        if (type == InteractionType.WeaponPickup && LogicTickService.NeedsPickupControl) return;
+        SendWeaponInteraction(dropped, body, type);
+    }
+
+    private bool SendWeaponInteraction(DroppedWeapon dropped, BodyScript body, InteractionType type, int? epoch = null, int request = 0)
+    {
         if (!MultiplayerSession.IsConnected || MultiplayerSession.IsHost || dropped == null || body == null ||
-            PlayerScript.player == null || body != PlayerScript.player.bodyScript) return;
-        if (type != InteractionType.WeaponPickup && type != InteractionType.WeaponAmmoGet) return;
-        var rigidbody = dropped.GetComponent<Rigidbody2D>();
-        if (rigidbody == null) rigidbody = dropped.GetComponentInChildren<Rigidbody2D>(true);
-        if (rigidbody == null || !WorldBodyReplication.IsWorldBody(rigidbody)) return;
-        var id = WorldReplication.Instance.Id(rigidbody);
-        var targetId = WorldReplication.Instance.WireId(id);
+            PlayerScript.player == null || body != PlayerScript.player.bodyScript) return false;
+        if (type != InteractionType.WeaponPickup && type != InteractionType.WeaponAmmoGet ||
+            !TryPickupId(dropped, out var id, out var targetId)) return false;
         var slot = dropped.stats == null ? -1 : dropped.stats.slot;
         var oldWeapon = slot >= 0 && slot < body.weapons.Count ? body.weapons[slot] : null;
         var oldAmmo = slot >= 0 && slot < body.weaponAmmos.Count ? body.weaponAmmos[slot] : 0;
-        if (type == InteractionType.WeaponPickup && oldWeapon == null)
-            WorldReplication.Instance.pendingDestroyedWeaponPickups[id] = Time.unscaledTime + 1.5f;
         var oldWeaponId = NetworkWireId.FromString(oldWeapon == null ? "" : oldWeapon.name);
         var clientOwnsWeapon = dropped.stats != null && body.weapons.Contains(dropped.stats);
         var position = body.transform.position;
-        var packet = type == InteractionType.WeaponPickup
-            ? new WorldInteractionPacket(InteractionType.WeaponPickup, targetId, slot, oldWeaponId, oldAmmo, clientOwnsWeapon, position.x, position.y)
-            : new WorldInteractionPacket(InteractionType.WeaponAmmoGet, targetId, slot, oldWeaponId, oldAmmo, clientOwnsWeapon, position.x, position.y);
-        MultiplayerSession.Send(packet, 1);
+        var packet = new WorldInteractionPacket(type, targetId, slot, oldWeaponId, oldAmmo, clientOwnsWeapon, position.x, position.y,
+            sceneEpoch: epoch, pickupRequestId: request);
+        if (!MultiplayerSession.Send(packet, MultiplayerSession.HostPeerId)) return false;
+        if (type == InteractionType.WeaponPickup && oldWeapon == null)
+            WorldReplication.Instance.pendingDestroyedWeaponPickups[id] = Time.unscaledTime + 1.5f;
+        return true;
     }
     
     internal Rigidbody2D CreateDroppedWeapon(string id, ulong weaponId, int ammo, Vector2 position, float rotation)

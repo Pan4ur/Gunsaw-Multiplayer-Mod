@@ -8,6 +8,7 @@ internal sealed class PlayerDetectorData
     public string team = "";
     public int mode;
     public int targets;
+    public string advancedId = "";
 }
 
 internal sealed class PlayerDetectorDefinition : CustomPropAreaDefinition<PlayerDetectorData>
@@ -15,7 +16,7 @@ internal sealed class PlayerDetectorDefinition : CustomPropAreaDefinition<Player
     private CustomPropField[] fields;
     public override string TypeId => "MP/PlayerDetector";
     public override string DisplayName => "Detector";
-    public override string Description => "Mode X: 0 = pulse for each entry/exit; 1 = first entry/last exit; 2 = Out Enter HIGH while occupied, Out Leave HIGH while empty. Mode Y: 0 = players, 1 = NPCs, 2 = both. Empty team = everyone. Player teams match by ID, color or name.";
+    public override string Description => "Mode X: 0 = pulse for each entry/exit; 1 = first entry/last exit; 2 = Out Enter HIGH while occupied, Out Leave HIGH while empty. Mode Y: 0 = players, 1 = NPCs, 2 = both. Append @ID to Mode Y to publish Advanced Logic events. Empty team = everyone.";
     public override CustomPropCategory EditorCategory => CustomPropCategory.Trigger;
     public override Sprite Icon => NoPvpZoneDefinition.Template.sprite;
     public override CustomPropField[] Fields => fields ??= new[]
@@ -30,13 +31,23 @@ internal sealed class PlayerDetectorDefinition : CustomPropAreaDefinition<Player
             {
                 if (int.TryParse(text, out var number)) ((PlayerDetectorData)value).mode = Mathf.Clamp(number, 0, 2);
             },
-            "0 = players; 1 = NPCs; 2 = both", CustomPropFieldType.Integer,
-            value => ((PlayerDetectorData)value).targets.ToString(),
-            (value, text) =>
+            "0 = players, 1 = NPCs, 2 = both. Example: 0 @12", CustomPropFieldType.Text,
+            value =>
             {
-                if (int.TryParse(text, out var number)) ((PlayerDetectorData)value).targets = Mathf.Clamp(number, 0, 2);
-            })
+                var data = (PlayerDetectorData)value;
+                return string.IsNullOrEmpty(data.advancedId) ? data.targets.ToString() : $"{data.targets} @{data.advancedId}";
+            },
+            (value, text) => SetTargets((PlayerDetectorData)value, text))
     };
+
+    private static void SetTargets(PlayerDetectorData data, string text)
+    {
+        var parts = text.Split('@');
+        if (parts.Length > 2 || !int.TryParse(parts[0].Trim(), out var number)) return;
+        if (parts.Length == 2 && (!int.TryParse(parts[1].Trim(), out var id) || id < 0)) return;
+        data.targets = Mathf.Clamp(number, 0, 2);
+        data.advancedId = parts.Length == 2 ? parts[1].Trim() : "";
+    }
 
     public override void ConfigureEditorRenderer(SpriteRenderer renderer)
     {
@@ -55,11 +66,33 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
     private Vector2 size;
     private HashSet<(ushort Peer, BodyScript? Npc)> inside = new();
     private HashSet<(ushort Peer, BodyScript? Npc)> current = new();
+    private AdvancedLogicRuntime? advanced;
+    private AdvancedLogicUnityWorld? world;
+    private int detectorId;
+    private Dictionary<AdvancedLogicValue, AdvancedLogicValue>? advancedInside;
+    private Dictionary<AdvancedLogicValue, AdvancedLogicValue>? advancedCurrent;
 
     internal void Configure(PlayerDetectorData value, Vector2 dimensions)
     {
         data = value;
         size = CustomPropInstance.NormalizeSize(dimensions);
+        if (!LogicTickService.CanSimulate || !int.TryParse(data.advancedId, out detectorId) || detectorId < 0) return;
+        var runtime = LogicTickService.Advanced;
+        if (!runtime.RegisterDetector(detectorId))
+        {
+            runtime.ReportConfiguration(gameObject.name, $"Conflicting Detector ID {detectorId}.", "PlayerDetector");
+            return;
+        }
+        advanced = runtime;
+        world = runtime.GameWorld as AdvancedLogicUnityWorld;
+        advancedInside = new Dictionary<AdvancedLogicValue, AdvancedLogicValue>();
+        advancedCurrent = new Dictionary<AdvancedLogicValue, AdvancedLogicValue>();
+    }
+
+    protected override void OnDestroy()
+    {
+        advanced?.UnregisterDetector(detectorId);
+        base.OnDestroy();
     }
 
     public override void LogicEvaluate()
@@ -68,6 +101,7 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
             return;
         
         current.Clear();
+        advancedCurrent?.Clear();
         var localBody = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
         if (data.targets != 1)
         {
@@ -78,8 +112,14 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
                         CheckBody(pair.Value.remoteBody, pair.Key);
         }
         if (data.targets is 1 or 2)
+        {
             foreach (var body in LogicTickService.SceneBodies)
                 CheckBody(body, null, localBody);
+            foreach (var body in MultiplayerGameManagerFocusPatch.DistanceDisabledNpcBodies())
+                CheckBody(body, null, localBody, distanceDisabled: true);
+        }
+
+        PublishAdvancedTransitions();
 
         switch (data.mode)
         {
@@ -103,9 +143,9 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
         (inside, current) = (current, inside);
     }
 
-    private void CheckBody(BodyScript? body, ushort? peer, BodyScript? localBody = null)
+    private void CheckBody(BodyScript? body, ushort? peer, BodyScript? localBody = null, bool distanceDisabled = false)
     {
-        if (body == null || !body.isAlive || !body.gameObject.activeInHierarchy)
+        if (body == null || !body.isAlive || (!distanceDisabled && !body.gameObject.activeInHierarchy))
             return;
        
         var point = transform.InverseTransformPoint(body.transform.position);
@@ -121,6 +161,24 @@ internal sealed class PlayerDetectorRuntime : LogicRuntimeBase
             return;
 
         current.Add(peer.HasValue ? (peer.Value, null) : ((ushort)0, body));
+        if (advancedCurrent == null || world == null) return;
+        var entity = world.CaptureEntity(body);
+        var identity = peer is ushort peerId ? world.CapturePlayer(peerId, body) : entity;
+        if (identity.Type != AdvancedLogicType.Null) advancedCurrent[identity] = entity;
+    }
+
+    private void PublishAdvancedTransitions()
+    {
+        if (advanced == null || advancedInside == null || advancedCurrent == null) return;
+        var count = advancedCurrent.Count;
+        advanced.UpdateDetector(detectorId, count);
+        foreach (var occupant in advancedInside)
+            if (!advancedCurrent.ContainsKey(occupant.Key))
+                advanced.QueueDetectorEvent(detectorId, false, occupant.Key.Player.HasValue ? occupant.Key : default, occupant.Value, count);
+        foreach (var occupant in advancedCurrent)
+            if (!advancedInside.ContainsKey(occupant.Key))
+                advanced.QueueDetectorEvent(detectorId, true, occupant.Key.Player.HasValue ? occupant.Key : default, occupant.Value, count);
+        (advancedInside, advancedCurrent) = (advancedCurrent, advancedInside);
     }
 
     private void Emit(bool added)

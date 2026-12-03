@@ -67,5 +67,12 @@ internal enum PacketType : byte
     DoorState = 0x44,
     DuneEat = 0x45,
     AddonManifest = 0x46,
-    AddonMessage = 0x47
+    AddonMessage = 0x47,
+    AdvancedPlayerAction = 0x48,
+    AdvancedInput = 0x49,
+    AdvancedHud = 0x4A,
+    AdvancedPresentation = 0x4B,
+    ControlledHit = 0x4C,
+    AutoRespawn = 0x4D,
+    ControlledDeath = 0x4E
 }

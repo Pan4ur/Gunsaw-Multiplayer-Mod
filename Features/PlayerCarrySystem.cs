@@ -15,6 +15,20 @@ internal static class PlayerCarrySystem
     internal static bool IsLocalCarrier => PairForPeer(MultiplayerSession.LocalPeerId)?.IsLocalCarrier == true;
     internal static bool IsLocalTarget => IsCarriedPeer(MultiplayerSession.LocalPeerId);
     internal static bool IsCarriedPeer(ushort peerId) => PairForPeer(peerId)?.targetId == peerId;
+    internal static ushort CarrierOf(ushort peerId)
+    {
+        var pair = PairForPeer(peerId);
+        return pair != null && pair.targetId == peerId ? pair.carrierId : (ushort)0;
+    }
+
+    internal static void ReleaseFromMap(ushort peerId)
+    {
+        if (!MultiplayerSession.IsHost) return;
+        var pair = PairForPeer(peerId);
+        if (pair == null) return;
+        pair.Stop(Vector2.zero);
+        MultiplayerSession.Send(new PlayerCarryPacket(false, pair.carrierId, pair.targetId, hasReleaseVelocity: true), 0, true);
+    }
     internal static bool IsCarriedTarget(BodyScript body) => pairs.Any(pair => pair.IsCarriedTarget(body));
     internal static bool MustLockRemoteCarryPose(BodyScript body) => pairs.Any(pair => pair.MustLockRemoteCarryPose(body));
 

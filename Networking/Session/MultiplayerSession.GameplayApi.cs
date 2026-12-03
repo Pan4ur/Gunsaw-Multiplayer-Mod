@@ -149,6 +149,27 @@ internal static partial class MultiplayerSession
     internal static bool TryTakePlayerTeleport(out ushort peerId, out PlayerTeleportPacket packet)
         => TryTakePacket(playerTeleports, out peerId, out packet);
 
+    internal static bool TryTakeAdvancedPlayerAction(out ushort peerId, out AdvancedPlayerActionPacket packet)
+        => TryTakePacket(advancedPlayerActions, out peerId, out packet);
+
+    internal static bool TryTakeControlledHit(out ushort peerId, out ControlledHitPacket packet)
+        => TryTakePacket(controlledHits, out peerId, out packet);
+
+    internal static bool TryTakeAutoRespawn(out ushort peerId, out AutoRespawnPacket packet)
+        => TryTakePacket(autoRespawns, out peerId, out packet);
+
+    internal static bool TryTakeControlledDeath(out ushort peerId, out ControlledDeathPacket packet)
+        => TryTakePacket(controlledDeaths, out peerId, out packet);
+
+    internal static bool TryTakeAdvancedInput(out ushort peerId, out AdvancedInputPacket packet)
+        => TryTakePacket(advancedInputs, out peerId, out packet);
+
+    internal static bool TryTakeAdvancedHud(out ushort peerId, out AdvancedHudPacket packet)
+        => TryTakePacket(advancedHudStates, out peerId, out packet);
+
+    internal static bool TryTakeAdvancedPresentation(out ushort peerId, out AdvancedPresentationPacket packet)
+        => TryTakePacket(advancedPresentationStates, out peerId, out packet);
+
     internal static bool TryTakeVehicleEject(out ushort peerId, out VehicleEjectPacket packet)
         => TryTakePacket(vehicleEjects, out peerId, out packet);
 

@@ -384,7 +384,8 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
             score.Kills.ToString().PadLeft(3) + "  " + score.Deaths.ToString().PadLeft(3) + "  " +
             score.Accuracy.ToString("0.00").PadLeft(6) + "  " + score.HeadshotRatio.ToString("0.00").PadLeft(6) + "  " +
             score.DamageRatio.ToString("0.00").PadLeft(6) + "     <color=" + ScoreboardSystem.RankColor(rank) + ">" + rank.PadRight(4) + "</color>" +
-            (PropHuntSystem.Enabled ? "   " + (PropHuntSystem.IsHunter(peerId) ? "HUNTER" : PropHuntSystem.IsProp(peerId) ? "PROP" : "-").PadRight(6) : ""));
+            (PropHuntSystem.Enabled ? "   " + (PropHuntSystem.IsHunter(peerId) ? "HUNTER" : PropHuntSystem.IsProp(peerId) ? "PROP" : "-").PadRight(6) : "")
+            + (ScoreboardSystem.MapScore(peerId) is int mapScore ? $"   Score {mapScore}" : ""));
     }
 
     private static string Monospace(string value) => "<mspace=0.72em>" + value + "</mspace>";

@@ -8,6 +8,11 @@ internal static class MultiplayerObjectUnloaderPatch
     {
         return !LoadDistanceSystem.TryApplyObjectUnloader(__instance);
     }
+
+    private static void Postfix(ObjectUnloader __instance)
+    {
+        LoadDistanceSystem.ApplyClientObjectUnloader(__instance);
+    }
 }
 
 [HarmonyPatch(typeof(BodyScript), "FixedUpdate")]

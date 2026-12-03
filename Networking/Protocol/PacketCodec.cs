@@ -80,6 +80,13 @@ internal static class PacketCodec
         PacketType.Graffiti => GraffitiSystem.MaxPacketPayloadBytes,
         PacketType.AddonManifest => MultiplayerSession.AddonManifestLimit,
         PacketType.AddonMessage => MultiplayerSession.AddonMessageLimit,
+        PacketType.AdvancedPlayerAction => AdvancedPlayerActionPacket.MaxPacketLength,
+        PacketType.ControlledHit => 2048,
+        PacketType.AutoRespawn => 25,
+        PacketType.ControlledDeath => 17,
+        PacketType.AdvancedInput => AdvancedInputPacket.Length,
+        PacketType.AdvancedHud => AdvancedHudPacket.MaxLength,
+        PacketType.AdvancedPresentation => AdvancedPresentationPacket.MaxLength,
         PacketType.Reliable => MaxPayloadLength + ReliablePacket.HeaderSize,
         _ => MaxPayloadLength
     };

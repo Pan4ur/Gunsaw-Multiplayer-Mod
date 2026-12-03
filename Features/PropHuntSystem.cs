@@ -445,7 +445,7 @@ internal static class PropHuntSystem
             if (name.Length > 128 || templates.ContainsKey(name) || body.GetComponentsInChildren<SpriteRenderer>(true).All(r => r.sprite == null)) continue;
             templates.Add(name, PropHuntDisguise.CreateTemplate(body));
         }
-        GunsawMultiplayerPlugin.LogInfo($"Prop Hunt: loaded {templates.Count} disguises.");
+        // GunsawMultiplayerPlugin.LogInfo($"Prop Hunt: loaded {templates.Count} disguises.");
     }
 
     private static void DrawOverlay()

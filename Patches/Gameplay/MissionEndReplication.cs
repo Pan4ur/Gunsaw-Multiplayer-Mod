@@ -3,11 +3,11 @@ using HarmonyLib;
 [HarmonyPatch(typeof(MissionManager), nameof(MissionManager.FinishMission))]
 internal static class MissionEndReplicationPatch
 {
-    private static bool Prefix() => !PropHuntSystem.Enabled;
+    private static bool Prefix() => !PropHuntSystem.Enabled && (!MultiplayerSession.IsActive || MultiplayerSession.DefaultWinConditions);
 
-    private static void Postfix()
+    private static void Postfix(bool __runOriginal)
     {
-        if (MultiplayerSession.IsHost && !PropHuntSystem.Enabled)
+        if (__runOriginal && MultiplayerSession.IsHost)
             MultiplayerSession.Send(new MissionFinishedPacket(), 0, true);
     }
 }

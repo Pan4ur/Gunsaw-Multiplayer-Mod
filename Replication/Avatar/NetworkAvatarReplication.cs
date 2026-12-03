@@ -9,6 +9,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
     internal BodyScript remoteBody;
     internal Vector2 lastAuthoritativePosition;
     internal bool hasAuthoritativePosition;
+    internal PlayerMotionSample? LogicMotion { get; set; }
     private GameObject remoteAvatar;
     private Transform remoteAvatarParent;
     private string remotePrefabPath = "";
@@ -81,10 +82,51 @@ internal class NetworkAvatarReplication : MonoBehaviour
     private readonly List<VehicleTailTransformTarget> vehicleTailTransformTargets = [];
     internal ushort remotePeerId;
     internal float lastRemoteHealth;
+    internal PlayerDeathCause DeathCause { get; private set; }
     internal bool lastRemoteAlive = true;
+    internal float AutoRespawnDeathTime { get; private set; } = -1f;
+    internal AutoRespawnPacket? AutoRespawnReply { get; set; }
+    internal long LastAutoRespawnRequest { get; set; }
+    private readonly Dictionary<long, (float Deadline, ControlledDeathDecision Decision)> controlledDeathHits = new();
+    private readonly List<long> expiredDeathHits = new();
+    private int controlledDeathEpoch;
+
+    internal void AddControlledDeathHit(int epoch, long id)
+    {
+        if (controlledDeathEpoch != epoch)
+        {
+            controlledDeathHits.Clear();
+            controlledDeathEpoch = epoch;
+        }
+        var now = Time.unscaledTime;
+        foreach (var hit in controlledDeathHits)
+            if (hit.Value.Deadline <= now) expiredDeathHits.Add(hit.Key);
+        foreach (var expired in expiredDeathHits) controlledDeathHits.Remove(expired);
+        expiredDeathHits.Clear();
+        if (controlledDeathHits.Count >= 256) controlledDeathHits.Remove(controlledDeathHits.Keys.First());
+        controlledDeathHits[id] = (now + 8f, ControlledDeathDecision.Request);
+    }
+
+    internal bool TryDecideControlledDeath(int epoch, long id, Func<bool> allow, out ControlledDeathDecision decision)
+    {
+        decision = ControlledDeathDecision.Cancelled;
+        if (epoch != controlledDeathEpoch || !controlledDeathHits.TryGetValue(id, out var hit) || hit.Deadline <= Time.unscaledTime)
+            return false;
+        decision = hit.Decision;
+        if (decision == ControlledDeathDecision.Request)
+        {
+            decision = allow() ? ControlledDeathDecision.Allowed : ControlledDeathDecision.Cancelled;
+            controlledDeathHits[id] = (hit.Deadline, decision);
+        }
+        return true;
+    }
     private AudioSource remoteTelekinesisSound;
     private int appliedDismembermentHash = int.MinValue;
     internal bool remoteCanBeGrabbed;
+    internal ushort Grabber { get; private set; }
+    internal bool IsObserver { get; private set; }
+    internal int LivesRemaining { get; private set; } = -1;
+    internal Vector2? AimPosition { get; private set; }
     private Vector3 remoteScaleBeforeVehicle;
     private bool hasRemoteScaleBeforeVehicle;
 
@@ -262,6 +304,11 @@ internal class NetworkAvatarReplication : MonoBehaviour
         remoteAvatar = null;
         remoteAvatarParent = null;
         remoteBody = null;
+        LogicMotion = null;
+        AutoRespawnDeathTime = -1f;
+        AutoRespawnReply = null;
+        LastAutoRespawnRequest = 0;
+        controlledDeathHits.Clear();
         remotePrefabPath = "";
         remoteName = "Player";
         remoteLevitLine = null;
@@ -299,6 +346,10 @@ internal class NetworkAvatarReplication : MonoBehaviour
         appliedInventory = "";
         appliedDismembermentHash = int.MinValue;
         remoteCanBeGrabbed = false;
+        Grabber = 0;
+        IsObserver = false;
+        LivesRemaining = -1;
+        AimPosition = null;
         hasRemoteScaleBeforeVehicle = false;
     }
 
@@ -489,8 +540,25 @@ internal class NetworkAvatarReplication : MonoBehaviour
         remoteBody.stamina = packet.Stamina;
         remoteBody.controlState = (BodyScript.RagdollState)packet.ControlState;
         remoteCanBeGrabbed = packet.CanBeGrabbed;
+        Grabber = packet.IsAlive && packet.Grabber != remotePeerId ? packet.Grabber : (ushort)0;
+        IsObserver = packet.IsObserver;
+        LivesRemaining = packet.LivesRemaining;
+        AimPosition = packet.AimPosition;
         lastRemoteHealth = remoteBody.health;
+        DeathCause = packet.IsAlive ? PlayerDeathCause.Unknown : packet.DeathCause;
         lastRemoteAlive = remoteBody.isAlive;
+        if (wasRemoteAlive != lastRemoteAlive)
+        {
+            AutoRespawnDeathTime = lastRemoteAlive ? -1f : Time.unscaledTime;
+            AutoRespawnReply = null;
+            if (!lastRemoteAlive) controlledDeathHits.Clear();
+        }
+        if (MultiplayerSession.IsHost)
+        {
+            var currentLogic = packet.LogicEpoch == MultiplayerSession.CurrentSceneEpoch;
+            LogicMotion = currentLogic ? packet.Motion : null;
+            LogicTickService.ObservePlayerLifecycle(remotePeerId, remoteBody, currentLogic ? packet.DamageSamples : null);
+        }
         if (MultiplayerSession.IsHost && wasRemoteAlive && !lastRemoteAlive)
         {
             ScoreboardSystem.NoteHostPlayerDeath(remotePeerId);
@@ -566,6 +634,8 @@ internal class NetworkAvatarReplication : MonoBehaviour
             }
         }
 
+        if (inventoryChanged && MultiplayerSession.IsHost)
+            LogicTickService.ObservePlayerInventory(remotePeerId, remoteBody);
         ApplyLineState(remoteBody.wepLaserLine, remoteBody.wepLaser, packet.WeaponLaser);
         ApplyScarfState(packet.Scarf);
         if (packet.IncludesVisualState && packet.VisualState.HasValue)
@@ -594,6 +664,10 @@ internal class NetworkAvatarReplication : MonoBehaviour
             }
         }
     }
+
+    internal void SetObserverState(bool value) => IsObserver = value;
+
+    internal void SetLivesState(int value) => LivesRemaining = value;
 
     internal void Apply(PlayerSpecialLinesPacket packet)
     {

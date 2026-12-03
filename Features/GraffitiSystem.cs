@@ -690,7 +690,7 @@ internal sealed class GraffitiSystem : MonoBehaviour
         pickerOpen = false;
         placing = false;
         SetPreviewTexture(null);
-        pickerRoot?.SetActive(false);
+        if (pickerRoot != null) pickerRoot.SetActive(false);
         RestoreCursorVisibility();
     }
 
