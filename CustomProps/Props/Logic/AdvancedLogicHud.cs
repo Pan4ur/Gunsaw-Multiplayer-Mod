@@ -349,6 +349,7 @@ internal sealed class AdvancedLogicHud
         if (view.Text != null)
         {
             OverlayUi.UseGameFont(view.Text);
+            view.Text.richText = true;
             view.Text.enableAutoSizing = true;
             view.Text.fontSizeMin = 8;
             view.Text.overflowMode = TMPro.TextOverflowModes.Truncate;
