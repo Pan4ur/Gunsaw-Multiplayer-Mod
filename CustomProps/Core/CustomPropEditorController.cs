@@ -32,6 +32,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
     private TMP_Text[]? logicInspectorLabels;
     private CustomPropField[]? logicInspectorFields;
     private RectTransform? logicHelpButton;
+    private RectTransform? noteHelpButton;
     private RectTransform? propDetailsButton;
     private LevelPartGame editingLamp;
     private LevelPartGame editingLampAngle;
@@ -988,6 +989,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         }
         shownMarker = null;
         if (logicHelpButton != null) logicHelpButton.gameObject.SetActive(false);
+        if (noteHelpButton != null) noteHelpButton.gameObject.SetActive(false);
         if (propDetailsButton != null) propDetailsButton.gameObject.SetActive(false);
     }
 
@@ -1000,8 +1002,10 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
             logicHelpButton.gameObject.SetActive(marker != null && marker.Definition?.EditorCategory == CustomPropCategory.AdvancedLogic);
         if (propDetailsButton != null)
             propDetailsButton.gameObject.SetActive(marker != null);
-        var note = selected == null ? null : selected.GetComponent<LevelPartGame>();
-        if (note != null && note.part?.path == PaperNoteData.Path)
+        var part = selected == null ? null : selected.GetComponent<LevelPartGame>();
+        var note = part != null && part.part?.path == PaperNoteData.Path ? part : null;
+        if (noteHelpButton != null) noteHelpButton.gameObject.SetActive(note != null);
+        if (note != null)
         {
             RefreshReplicatedInspector(note);
             editor.idField.interactable = editor.tarIdField.interactable = LevelEditorReplication.CanEdit;
@@ -1218,6 +1222,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         var left = source.rect.xMin - side * (1f - source.pivot.x) - 4f;
         var right = source.rect.xMax + side * source.pivot.x + 4f;
         propDetailsButton = AddButton("Prop details", "//", left, OpenPropDetails);
+        noteHelpButton = AddButton("Note help", "?", right, () => Application.OpenURL("https://note.expie.fun/"));
         logicHelpButton = AddButton("Advanced Logic help", "?", right, () =>
             Application.OpenURL("https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN"));
 
