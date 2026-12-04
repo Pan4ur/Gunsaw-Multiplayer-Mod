@@ -30,7 +30,7 @@ internal static class AdvancedLogicPlayerOperations
         new(AdvancedPlayerOperation.SetHealth, [player, health]),
         new(AdvancedPlayerOperation.ApplyImpulse, [player, new Input("Impulse", AdvancedLogicType.Vector2)]),
         new(AdvancedPlayerOperation.ExitVehicle, [player]),
-        new(AdvancedPlayerOperation.ChangeSpecies, [player, new Input("Species", AdvancedLogicType.String)], needsLivingBody: false),
+        new(AdvancedPlayerOperation.ChangeSpecies, [player, new Input("Species", AdvancedLogicType.String)]),
         new(AdvancedPlayerOperation.Respawn, [player, new Input("Position", "Vector2 or Null", null)], needsLivingBody: false),
         new(AdvancedPlayerOperation.ChangeTeam, [player, new Input("Team", AdvancedLogicType.String)], needsLivingBody: false),
         new(AdvancedPlayerOperation.GiveItem, [player, item, count]),

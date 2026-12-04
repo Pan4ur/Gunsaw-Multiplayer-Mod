@@ -303,11 +303,27 @@ internal sealed partial class AdvancedLogicUnityWorld
     internal static void SetCharacterPosition(BodyScript body, Vector2 position)
     {
         var transform = body.transform;
-        transform.position = new Vector3(position.x, position.y, transform.position.z);
+        SetCharacterPose(body, new Vector3(position.x, position.y, transform.position.z), transform.rotation);
     }
 
     internal static void SetCharacterRotation(BodyScript body, float rotation) =>
-        body.transform.rotation = Quaternion.Euler(0, 0, rotation);
+        SetCharacterPose(body, body.transform.position, Quaternion.Euler(0, 0, rotation));
+
+    private static void SetCharacterPose(BodyScript body, Vector3 position, Quaternion rotation)
+    {
+        var transform = body.transform;
+        var origin = transform.position;
+        var delta = rotation * Quaternion.Inverse(transform.rotation);
+        transform.SetPositionAndRotation(position, rotation);
+        var movedTail = false;
+        foreach (var tail in body.tails ?? [])
+        {
+            if (tail == null || tail.IsChildOf(transform)) continue;
+            tail.SetPositionAndRotation(position + delta * (tail.position - origin), delta * tail.rotation);
+            movedTail = true;
+        }
+        if (movedTail) Physics2D.SyncTransforms();
+    }
 
     internal static bool SetCharacterVelocity(BodyScript body, Vector2 velocity)
     {

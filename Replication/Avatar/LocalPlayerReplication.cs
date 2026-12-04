@@ -851,15 +851,44 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         return player.bodyScript != body;
     }
 
-    private void RespawnLocalPlayer(PlayerScript player, BodyScript oldBody, Vector2? scriptedPosition = null, bool preserveInventory = false)
+    internal static bool ChangeSpeciesFromMap(BodyScript body, string prefab)
+    {
+        var replication = Instance;
+        var player = PlayerScript.player;
+        if (replication == null || player == null || body == null || player.bodyScript != body || !body.isAlive || body.inVehicle || replication.localRespawnPending || PlayerCarrySystem.IsLocalTarget || PlayerCarrySystem.IsLocalCarrier)
+            return false;
+
+        if (string.Equals(replication.ResolveLocalCharacterPrefab(body), prefab, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        try
+        {
+            replication.ReplaceLocalBody(player, body, body.transform.position, preserveInventory: true, speciesPrefab: prefab);
+        }
+        finally
+        {
+            replication.localRespawnPending = false;
+        }
+
+        return player.bodyScript != body;
+    }
+
+    private void RespawnLocalPlayer(PlayerScript player, BodyScript oldBody, Vector2? scriptedPosition = null, bool preserveInventory = false) =>
+        ReplaceLocalBody(player, oldBody, scriptedPosition, preserveInventory);
+
+    private void ReplaceLocalBody(PlayerScript player, BodyScript oldBody, Vector2? scriptedPosition, bool preserveInventory, string? speciesPrefab = null)
     {
         if (localRespawnPending) return;
+        var changingSpecies = speciesPrefab != null;
         localRespawnPending = true;
         var generation = ++localRespawnGeneration;
-        respawnAt = -1f;
-        localRespawnProtectionUntil = Time.unscaledTime + RespawnProtectionSeconds;
-        var prefabPath = preserveInventory ? ResolveLocalCharacterPrefab(oldBody)
-            : AdvancedLogicPlayerActions.RespawnCharacterPrefab ?? SelectedCharacterPrefab;
+        if (!changingSpecies)
+        {
+            respawnAt = -1f;
+            localRespawnProtectionUntil = Time.unscaledTime + RespawnProtectionSeconds;
+        }
+        var prefabPath = speciesPrefab ?? (preserveInventory ? ResolveLocalCharacterPrefab(oldBody)
+            : AdvancedLogicPlayerActions.RespawnCharacterPrefab ?? SelectedCharacterPrefab);
         var prefab = string.IsNullOrEmpty(prefabPath) ? null : Resources.Load<GameObject>(prefabPath);
         if (prefab == null)
         {
@@ -870,28 +899,30 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         EnsureRespawnWeaponSlots(oldBody);
 
         var position = scriptedPosition is Vector2 destination ? (Vector3)destination : ResolveRespawnPosition(oldBody);
-        pendingRespawnLoadoutSource = prefab.GetComponentInChildren<BodyScript>(true);
+        var source = prefab.GetComponentInChildren<BodyScript>(true);
+        if (!changingSpecies) pendingRespawnLoadoutSource = source;
         var avatar = Instantiate(prefab, position, Quaternion.identity);
 
         foreach (var prefabPlayer in avatar.GetComponentsInChildren<PlayerScript>(true))
             DestroyImmediate(prefabPlayer);
         var newBody = avatar.GetComponentInChildren<BodyScript>();
-        if (newBody == null)
+        if (newBody == null || source == null)
         {
             Destroy(avatar);
             localRespawnPending = false;
-            GunsawMultiplayerPlugin.LogInfo("Could not respawn player: character body is invalid.");
+            GunsawMultiplayerPlugin.LogInfo("Could not replace player body: character body is invalid.");
             return;
         }
 
-        LobbyHealthRule.Apply(newBody, MultiplayerSession.HealthFactor, pendingRespawnLoadoutSource.health * 2f);
-        ReviveRespawnBody(newBody);
+        if (changingSpecies) newBody.WakeUp();
+        LobbyHealthRule.Apply(newBody, MultiplayerSession.HealthFactor, source.health * 2f);
+        if (!changingSpecies) ReviveRespawnBody(newBody);
         newBody.isPlayer = true;
         newBody.team = preserveInventory ? oldBody.team : "goodguys";
         newBody.crateDamage = true;
         newBody.healthRegen = newBody.regenOnSwap;
         LobbyRegenRule.Apply(newBody, MultiplayerSession.RegenFactor);
-        LobbyHealthRule.RestoreFull(newBody);
+        if (!changingSpecies) LobbyHealthRule.RestoreFull(newBody);
         newBody.isWalking = false;
         newBody.EnterFullControl();
         foreach (var chatter in avatar.GetComponentsInChildren<Chatter>(true)) DestroyImmediate(chatter);
@@ -913,6 +944,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         levitator.refBody = newBody;
         var weaponBack = newBody.GetComponent<WeaponBackShow>();
         if (weaponBack != null) weaponBack.active = true;
+        if (changingSpecies) player.levit?.UnGrab();
         player.bodyScript = newBody;
         player.levit = levitator;
         player.enabled = true;
@@ -920,6 +952,12 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         localGlobalBody = newBody.transform;
         RestoreLocalPlayerSingleton();
         localWasAlive = true;
+        if (changingSpecies)
+        {
+            FinalizeLocalBody(newBody, oldBody, generation, preserveInventory, changingSpecies: true);
+            nextSnapshot = 0f;
+            return;
+        }
         StartCoroutine(FinalizeLocalRespawn(newBody, oldBody, generation, preserveInventory));
 
         if (ScreenFXManager.main != null) ScreenFXManager.main.Teleported();
@@ -930,35 +968,43 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     private IEnumerator FinalizeLocalRespawn(BodyScript newBody, BodyScript oldBody, int generation, bool preserveInventory)
     {
         yield return null;
+        FinalizeLocalBody(newBody, oldBody, generation, preserveInventory, changingSpecies: false);
+    }
+
+    private void FinalizeLocalBody(BodyScript newBody, BodyScript oldBody, int generation, bool preserveInventory, bool changingSpecies)
+    {
         try
         {
             if (generation != localRespawnGeneration)
             {
                 var current = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
                 if (newBody != null && newBody != current) Destroy(newBody.transform.root.gameObject);
-                yield break;
+                return;
             }
             if (newBody == null || newBody.limbs == null ||
-                newBody.limbs.Count == 0) yield break;
+                newBody.limbs.Count == 0) return;
             EnsureRespawnWeaponSlots(oldBody);
             EnsureRespawnWeaponSlots(newBody);
 
-            if (localPlayerInstance == null) yield break;
+            if (localPlayerInstance == null) return;
             localPlayerInstance.bodyScript = newBody;
             localGlobalBody = newBody.transform;
             RestoreLocalPlayerSingleton();
             EnsurePlayerAmmoDisplaySlots(localPlayerInstance);
 
-            ReviveRespawnBody(newBody);
-            LobbyRegenRule.Apply(newBody, MultiplayerSession.RegenFactor);
-            LobbyHealthRule.RestoreFull(newBody);
-            newBody.isPlayer = true;
-            newBody.team = preserveInventory && oldBody != null ? oldBody.team : "goodguys";
+            if (!changingSpecies)
+            {
+                ReviveRespawnBody(newBody);
+                LobbyRegenRule.Apply(newBody, MultiplayerSession.RegenFactor);
+                LobbyHealthRule.RestoreFull(newBody);
+                newBody.isPlayer = true;
+                newBody.team = preserveInventory && oldBody != null ? oldBody.team : "goodguys";
 
-            if (newBody.isInWater)
-                newBody.EnterHalfControl();
-            else
-                newBody.EnterFullControl();
+                if (newBody.isInWater)
+                    newBody.EnterHalfControl();
+                else
+                    newBody.EnterFullControl();
+            }
 
             if (oldBody != null)
             {
@@ -987,15 +1033,19 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
                 forceFullInventoryUntil = Time.unscaledTime + 0.5f;
                 nextFullInventory = 0f;
             }
+            if (changingSpecies) TransferSpeciesState(oldBody, newBody);
             localPlayerInstance.BodyWeaponChanged();
             localPlayerInstance.BodyAmmoChanged();
             localPlayerInstance.curHealthShow = newBody.health;
             localPlayerInstance.curStaminaShow = newBody.stamina;
             RebindLimbDamageIndicators(localPlayerInstance, newBody, oldBody);
-            localPlayerInstance.UnDie();
+            if (!changingSpecies)
+            {
+                localPlayerInstance.UnDie();
+                localRespawnProtectionUntil = MultiplayerSession.IsInLobby ? Time.unscaledTime + RespawnProtectionSeconds : -1f;
+            }
             pendingRespawnLoadoutBody = MultiplayerSession.IsInLobby && !preserveInventory ? newBody : null;
             if (CameraFollow.cam != null) CameraFollow.cam.target = newBody.transform;
-            localRespawnProtectionUntil = MultiplayerSession.IsInLobby ? Time.unscaledTime + RespawnProtectionSeconds : -1f;
             if (localPlayerInstance.bloodBars != null)
                 localPlayerInstance.bloodBars.body = newBody;
         }
@@ -1003,8 +1053,53 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         {
             if (oldBody != null && oldBody.transform != null && newBody != null &&
                 oldBody.transform.root != newBody.transform.root)
-                Destroy(oldBody.transform.root.gameObject);
+            {
+                var previousAvatar = oldBody.transform.root.gameObject;
+                if (changingSpecies) previousAvatar.SetActive(false);
+                Destroy(previousAvatar);
+            }
             localRespawnPending = false;
+        }
+    }
+
+    private static void TransferSpeciesState(BodyScript previous, BodyScript replacement)
+    {
+        var bodyTransform = replacement.transform;
+        var avatar = bodyTransform.root;
+        var rotation = previous.transform.rotation * Quaternion.Inverse(bodyTransform.rotation);
+        avatar.SetPositionAndRotation(previous.transform.position + rotation * (avatar.position - bodyTransform.position),
+            rotation * avatar.rotation);
+        if (replacement.isRight != previous.isRight)
+        {
+            var tailOffsets = (replacement.tails ?? []).Where(tail => tail != null && !tail.IsChildOf(bodyTransform))
+                .Select(tail => (Tail: tail, Offset: bodyTransform.InverseTransformPoint(tail.position))).ToArray();
+            replacement.SwitchDir(true);
+            foreach (var (tail, offset) in tailOffsets)
+                tail.position = bodyTransform.TransformPoint(offset);
+        }
+        foreach (var tail in replacement.tails ?? [])
+            if (tail != null && tail.TryGetComponent<CustJoint>(out var joint)
+                && joint.enabled && joint.gameObject.activeInHierarchy && joint.rb == null)
+                joint.Start();
+        Physics2D.SyncTransforms();
+        replacement.health = Mathf.Min(previous.health, replacement.maxHealth);
+        replacement.stamina = Mathf.Min(previous.stamina, replacement.maxHealth);
+        replacement.oxygen = previous.oxygen;
+        replacement.CurrentState = previous.CurrentState;
+        replacement.fireImmunityTime = previous.fireImmunityTime;
+        replacement.isInWater = previous.isInWater;
+        replacement.isWalking = previous.isWalking;
+        if (previous.controlState == BodyScript.RagdollState.HalfControl) replacement.EnterHalfControl();
+        else if (previous.controlState == BodyScript.RagdollState.NoControl) replacement.EnterNoControl();
+        if (previous.rb != null)
+        {
+            var velocity = previous.rb.velocity;
+            var difference = velocity - replacement.rb.velocity;
+            if (AdvancedLogicUnityWorld.SetCharacterVelocity(replacement, velocity))
+                foreach (var tail in GetNetworkTailBodies(replacement))
+                    if (!tail.transform.IsChildOf(bodyTransform) && tail.simulated && tail.bodyType == RigidbodyType2D.Dynamic)
+                        tail.velocity += difference;
+            if (!replacement.rb.freezeRotation) replacement.rb.angularVelocity = previous.rb.angularVelocity;
         }
     }
 

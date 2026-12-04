@@ -160,10 +160,12 @@ internal static class AdvancedLogicPlayerActions
                     PlayerScript.player?.levit?.UnGrab();
                     return AdvancedPlayerActionStatus.Applied;
                 case AdvancedPlayerOperation.ChangeSpecies:
-                    if (!MultiplayerSession.IsActive || !MultiplayerSession.AllowSwap)
+                    if (MultiplayerSession.IsActive && !MultiplayerSession.AllowSwap)
                         return AdvancedPlayerActionStatus.Blocked;
                     if (!NetworkAvatarManager.TryResolveCharacterPrefab(packet.Text, out var prefab, out _))
                         return AdvancedPlayerActionStatus.InvalidArgument;
+                    if (!LocalPlayerReplication.ChangeSpeciesFromMap(body, prefab))
+                        return AdvancedPlayerActionStatus.Blocked;
                     RespawnCharacterPrefab = prefab;
                     return AdvancedPlayerActionStatus.Applied;
                 case AdvancedPlayerOperation.Respawn:

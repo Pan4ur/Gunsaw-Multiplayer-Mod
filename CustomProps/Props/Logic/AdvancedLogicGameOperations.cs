@@ -118,8 +118,8 @@ internal static class AdvancedLogicGameOperations
         [Kind.PlayerAction] = new(3, -1, true, AdvancedLogicPlayerOperations.Definitions.Where(entry => entry.Operation < AdvancedPlayerOperation.Teleport).Select(entry =>
             new Definition(entry.Operation.ToString(), entry.Inputs, null,
                 entry.Operation == AdvancedPlayerOperation.ChangeTeam ? Context.Map : Context.PlayerOwner,
-                entry.Operation is AdvancedPlayerOperation.Respawn or AdvancedPlayerOperation.RestoreBody ? Cost.Spawn : Cost.Direct,
-                entry.Operation is AdvancedPlayerOperation.Respawn or AdvancedPlayerOperation.SetLives or AdvancedPlayerOperation.ChangeSpecies
+                entry.Operation is AdvancedPlayerOperation.Respawn or AdvancedPlayerOperation.RestoreBody or AdvancedPlayerOperation.ChangeSpecies ? Cost.Spawn : Cost.Direct,
+                entry.Operation is AdvancedPlayerOperation.Respawn or AdvancedPlayerOperation.SetLives
                     ? Mode.Multiplayer | Mode.Headless : Mode.All)).ToArray()),
         [Kind.PhysicsAction] = new(2, -1, true,
         [
