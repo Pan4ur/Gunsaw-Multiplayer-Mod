@@ -55,6 +55,8 @@ internal sealed partial class AdvancedLogicPresentation
         internal AdvancedLogicValue Target;
         internal float Zoom;
         internal uint Reset;
+        internal CameraTransition PositionTransition;
+        internal CameraTransition ZoomTransition;
     }
 
     private sealed class View
@@ -62,7 +64,7 @@ internal sealed partial class AdvancedLogicPresentation
         internal readonly int Session;
         internal readonly uint FirstRevision;
         internal readonly Dictionary<(AdvancedPresentationKind Kind, int Id), uint> Sent = new();
-        internal (byte Flags, Vector2 Position, float Zoom, uint Reset) Camera;
+        internal (byte Flags, Vector2 Position, float Zoom, uint Reset, uint PositionRevision, uint ZoomRevision) Camera;
 
         internal View(int session, uint firstRevision)
         {
@@ -76,7 +78,7 @@ internal sealed partial class AdvancedLogicPresentation
         if (node.Kind == AdvancedLogicKind.Camera)
         {
             RequireRecipient(world, first);
-            ApplyCamera(world, node.Operation, first, second, third);
+            ApplyCamera(world, node, first, second, third);
             return;
         }
 
@@ -121,9 +123,10 @@ internal sealed partial class AdvancedLogicPresentation
         item.Version = ++revision;
     }
 
-    private void ApplyCamera(AdvancedLogicUnityWorld world, string operation, AdvancedLogicValue recipient,
+    private void ApplyCamera(AdvancedLogicUnityWorld world, AdvancedLogicNode node, AdvancedLogicValue recipient,
         AdvancedLogicValue value, AdvancedLogicValue duration)
     {
+        var operation = node.Operation;
         var player = recipient.Player;
         if (operation == "SHAKE")
         {
@@ -146,24 +149,33 @@ internal sealed partial class AdvancedLogicPresentation
 
         var next = player is AdvancedLogicPlayerRef target && personalCameras.TryGetValue(target, out var current)
             ? current : globalCamera;
+        var transition = node.CameraDuration > 0 ? new CameraTransition(++revision, node.CameraDuration, node.CameraCurve) : default;
         switch (operation)
         {
             case "RESET":
                 next = new CameraState { Reset = ++revision };
                 break;
+            case "SMOOTHRESET":
+                next = new CameraState { Reset = transition.Revision, PositionTransition = transition, ZoomTransition = transition };
+                break;
             case "SETPOSITION":
+            case "SMOOTHPOSITION":
                 next.Position = ReadPosition(value);
                 next.Target = default;
+                next.PositionTransition = transition;
                 next.Flags = (byte)((next.Flags | AdvancedPresentationPacket.Active) & ~AdvancedPresentationPacket.Follow);
                 break;
             case "FOLLOWENTITY":
                 if (!world.TryPresentationPosition(value, out next.Position))
                     throw new InvalidOperationException("Follow Entity needs a current player, NPC or entity with a body.");
                 next.Target = value;
+                next.PositionTransition = default;
                 next.Flags |= AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Follow;
                 break;
             case "SETZOOM":
+            case "SMOOTHZOOM":
                 next.Zoom = ReadNumber(value, 2, 30);
+                next.ZoomTransition = transition;
                 next.Flags |= AdvancedPresentationPacket.Zoom;
                 break;
         }
@@ -273,12 +285,17 @@ internal sealed partial class AdvancedLogicPresentation
         var selected = personalCameras.TryGetValue(player, out var personal) ? personal : globalCamera;
         if ((selected.Flags & AdvancedPresentationPacket.Follow) != 0 && !world.TryPresentationPosition(selected.Target, out selected.Position))
             selected.Flags = (byte)(selected.Flags & ~(AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Follow));
-        var signature = (selected.Flags, selected.Position, selected.Zoom, selected.Reset);
+        var positionTransition = selected.PositionTransition.Revision > view.FirstRevision ? selected.PositionTransition : default;
+        var zoomTransition = selected.ZoomTransition.Revision > view.FirstRevision ? selected.ZoomTransition : default;
+        var signature = (selected.Flags, selected.Position, selected.Zoom, selected.Reset,
+            PositionRevision: positionTransition.Revision, ZoomRevision: zoomTransition.Revision);
         if (view.Camera.Flags != signature.Flags || view.Camera.Zoom != signature.Zoom || view.Camera.Reset != signature.Reset
+            || view.Camera.PositionRevision != signature.PositionRevision || view.Camera.ZoomRevision != signature.ZoomRevision
             || (view.Camera.Position - signature.Position).sqrMagnitude >= 0.0004f)
         {
             var packet = new AdvancedPresentationPacket(epoch, player.Session, AdvancedPresentationKind.Camera,
-                revision: ++revision, generation: selected.Reset, flags: selected.Flags, position: selected.Position, a: selected.Zoom);
+                revision: ++revision, generation: selected.Reset, flags: selected.Flags, position: selected.Position, a: selected.Zoom,
+                positionTransition: positionTransition, zoomTransition: zoomTransition);
             if (Deliver(player, local, packet))
                 view.Camera = signature;
         }

@@ -67,6 +67,8 @@ internal sealed class AdvancedLogicData
     public int presentationId = -1;
     public string presentationAsset = "";
     public string soundMode = "2D";
+    public string? cameraDuration;
+    public string? cameraCurve;
     public string addonId = "";
     public bool interactionEnabled = true;
     public float interactionRadius = 1.25f;
@@ -184,6 +186,8 @@ internal sealed class AdvancedLogicNode
     internal readonly AdvancedLogicHudStyle HudStyle;
     internal readonly int PresentationId = -1;
     internal readonly uint PresentationAssetId;
+    internal readonly float CameraDuration;
+    internal readonly CameraCurve CameraCurve;
     internal readonly byte PresentationFlags;
     internal readonly AddonLogicOperation? Addon;
     internal readonly string? InteractionPrompt;
@@ -426,6 +430,16 @@ internal sealed class AdvancedLogicNode
         {
             var outputs = new[] { data.result, data.indexResult, data.keyResult };
             Parameters = addonEvent.Arguments.Select((type, index) => new AdvancedLogicParameter("arg" + (index + 1), type, outputs[index])).ToArray();
+        }
+        if (kind == AdvancedLogicKind.Camera && Operation.StartsWith("SMOOTH", StringComparison.Ordinal))
+        {
+            if (!float.TryParse(data.cameraDuration ?? "1", NumberStyles.Float, CultureInfo.InvariantCulture, out CameraDuration)
+                || !CameraTransition.ValidDuration(CameraDuration))
+                throw new InvalidOperationException("Camera duration must be between 0.05 and 30 seconds.");
+            var curve = data.cameraCurve?.Trim() ?? nameof(CameraCurve.EaseInOut);
+            if (!Enum.TryParse(curve, true, out CameraCurve) || CameraCurve > CameraCurve.EaseInOut
+                || !string.Equals(CameraCurve.ToString(), curve, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Choose a valid camera curve.");
         }
         if (kind is AdvancedLogicKind.Sound or AdvancedLogicKind.Effect)
         {

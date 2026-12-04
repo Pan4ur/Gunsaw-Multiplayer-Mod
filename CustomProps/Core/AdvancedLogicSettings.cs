@@ -90,6 +90,8 @@ internal sealed partial class CustomPropEditorController
                 else if (index != family.ResultField)
                 {
                     if (definition.Kind == AdvancedLogicKind.Hud && argumentCount == 0 && index is 3 or 4 or >= 7 and <= 12) continue;
+                    if (definition.Kind == AdvancedLogicKind.Camera && index is 5 or 6
+                        && !registered.Id.StartsWith("SMOOTH", StringComparison.Ordinal)) continue;
                     if (definition.Kind == AdvancedLogicKind.Sound && registered.Id != "PLAY" && index >= 7) continue;
                     if (definition.Kind == AdvancedLogicKind.Effect && registered.Id == "DESTROY" && index == 7) continue;
                     operationFields.Add(fields[index]);

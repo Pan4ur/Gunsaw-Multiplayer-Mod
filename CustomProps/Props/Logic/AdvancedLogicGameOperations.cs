@@ -183,7 +183,9 @@ internal static class AdvancedLogicGameOperations
         [
             Present("SetPosition", [recipient, position]), Present("FollowEntity", [recipient, entity]),
             Present("SetZoom", [recipient, new("Zoom", Type.Float)]),
-            Present("Shake", [recipient, new("Strength", Type.Float), duration]), Present("Reset", [recipient])
+            Present("Shake", [recipient, new("Strength", Type.Float), duration]), Present("Reset", [recipient]),
+            Present("SmoothZoom", [recipient, new("Zoom", Type.Float)]), Present("SmoothPosition", [recipient, position]),
+            Present("SmoothReset", [recipient])
         ]),
         [Kind.Hud] = new(2, -1, true,
         [

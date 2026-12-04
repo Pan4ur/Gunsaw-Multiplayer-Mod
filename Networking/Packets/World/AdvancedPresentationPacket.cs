@@ -9,6 +9,8 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
     internal const byte Active = 1;
     internal const byte Follow = 2;
     internal const byte Zoom = 4;
+    private const byte SmoothPosition = 8;
+    private const byte SmoothZoom = 16;
     internal const byte Spatial = 2;
     internal const byte Loop = 4;
     internal const uint SoundPath = 1u << 28;
@@ -25,10 +27,13 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
     internal readonly float A;
     internal readonly float B;
     internal readonly string? Text;
+    internal readonly CameraTransition PositionTransition;
+    internal readonly CameraTransition ZoomTransition;
 
     internal AdvancedPresentationPacket(int epoch, int session, AdvancedPresentationKind kind, int id = 0,
         uint revision = 0, uint generation = 0, byte flags = 0, uint assetId = 0, Vector2 position = default,
-        float a = 0, float b = 0, string? text = null)
+        float a = 0, float b = 0, string? text = null,
+        CameraTransition positionTransition = default, CameraTransition zoomTransition = default)
     {
         Epoch = epoch;
         Session = session;
@@ -36,12 +41,16 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
         Id = id;
         Revision = revision;
         Generation = generation;
-        Flags = flags;
+        Flags = kind == AdvancedPresentationKind.Camera
+            ? (byte)(flags | (positionTransition.Revision != 0 ? SmoothPosition : 0) | (zoomTransition.Revision != 0 ? SmoothZoom : 0))
+            : flags;
         AssetId = assetId;
         Position = position;
         A = a;
         B = b;
         Text = text;
+        PositionTransition = positionTransition;
+        ZoomTransition = zoomTransition;
     }
 
     public PacketType Type => PacketType.AdvancedPresentation;
@@ -68,6 +77,11 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
         writer.WriteSingle(A);
         writer.WriteSingle(B);
         if (Kind == AdvancedPresentationKind.Message) writer.WriteBinaryString(Text ?? "");
+        if (Kind == AdvancedPresentationKind.Camera)
+        {
+            if ((Flags & SmoothPosition) != 0) PositionTransition.Write(ref writer);
+            if ((Flags & SmoothZoom) != 0) ZoomTransition.Write(ref writer);
+        }
     }
 
     internal static AdvancedPresentationPacket Read(ref PacketReader reader)
@@ -90,7 +104,12 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
         var a = reader.ReadSingle();
         var b = reader.ReadSingle();
         var text = kind == AdvancedPresentationKind.Message ? reader.ReadBinaryString() : null;
-        var packet = new AdvancedPresentationPacket(epoch, session, kind, id, revision, generation, flags, assetId, position, a, b, text);
+        var positionTransition = kind == AdvancedPresentationKind.Camera && (flags & SmoothPosition) != 0
+            ? CameraTransition.Read(ref reader) : default;
+        var zoomTransition = kind == AdvancedPresentationKind.Camera && (flags & SmoothZoom) != 0
+            ? CameraTransition.Read(ref reader) : default;
+        var packet = new AdvancedPresentationPacket(epoch, session, kind, id, revision, generation, flags, assetId, position, a, b, text,
+            positionTransition, zoomTransition);
         if (!packet.Valid || reader.Remaining != 0) throw new InvalidDataException("Invalid presentation state.");
         return packet;
     }
@@ -100,8 +119,11 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
 
     private bool Valid => Revision != 0 && Id >= 0 && ValidPosition(Position) && (Kind switch
     {
-        AdvancedPresentationKind.Camera => Id == 0 && (Flags & ~7) == 0
-            && ((Flags & Follow) == 0 || IsActive) && ((Flags & Zoom) == 0 ? A == 0 : A is >= 2 and <= 30) && B == 0,
+        AdvancedPresentationKind.Camera => Id == 0 && (Flags & ~(Active | Follow | Zoom | SmoothPosition | SmoothZoom)) == 0
+            && ((Flags & Follow) == 0 || IsActive && (Flags & SmoothPosition) == 0)
+            && ((Flags & SmoothPosition) == 0 || PositionTransition.IsValid && PositionTransition.Revision <= Revision)
+            && ((Flags & SmoothZoom) == 0 || ZoomTransition.IsValid && ZoomTransition.Revision <= Revision)
+            && ((Flags & Zoom) == 0 ? A == 0 : A is >= 2 and <= 30) && B == 0,
         AdvancedPresentationKind.Shake => Id == 0 && Flags == 0 && A is >= 0 and <= 1.5f && B is >= 0.05f and <= 3,
         AdvancedPresentationKind.Sound => Flags == 0 ? A == 0 && B == 0
             : IsActive && (Flags & ~7) == 0 && AssetId <= (SoundPath | NetworkWireId.ResourceIdMask)

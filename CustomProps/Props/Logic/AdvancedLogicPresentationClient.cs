@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Experimental.Rendering.Universal;
 
 internal sealed partial class AdvancedLogicPresentation
 {
@@ -18,12 +19,50 @@ internal sealed partial class AdvancedLogicPresentation
     private float shakeStrength;
     private Vector2 trackedPosition;
     private Camera? renderedCamera;
+    private PixelPerfectCamera? suspendedPixelPerfectCamera;
     private Vector3 normalPosition;
     private Vector3 projectedPosition;
     private float normalZoom;
     private float projectedZoom;
     private bool restorePosition;
     private bool restoreZoom;
+
+    private CameraBlend positionBlend;
+    private CameraBlend zoomBlend;
+    private Camera? sampledCamera;
+    private Vector2 cameraPosition;
+    private Vector2 positionStart;
+    private float cameraZoom;
+    private float zoomStart;
+    private bool hasCameraPosition;
+    private bool hasCameraZoom;
+
+    private struct CameraBlend
+    {
+        private CameraTransition transition;
+        private uint newestRevision;
+        private float started;
+        internal bool Capture;
+
+        internal void Receive(CameraTransition update, float now)
+        {
+            if (update.Revision == transition.Revision) return;
+            if (update.Revision > newestRevision)
+            {
+                transition = update;
+                newestRevision = update.Revision;
+                started = now;
+                Capture = true;
+            }
+            else
+            {
+                transition = default;
+                Capture = false;
+            }
+        }
+
+        internal float Progress(float now) => transition.Revision == 0 ? 1f : transition.Progress(now - started);
+    }
 
     private sealed class ClientItem
     {
@@ -65,6 +104,10 @@ internal sealed partial class AdvancedLogicPresentation
                 }
                 RestoreCamera();
             }
+            var now = Time.unscaledTime;
+            positionBlend.Receive(packet.IsActive || sampledCamera != null && hasCameraPosition ? packet.PositionTransition : default, now);
+            zoomBlend.Receive((packet.Flags & AdvancedPresentationPacket.Zoom) != 0 || sampledCamera != null && hasCameraZoom
+                ? packet.ZoomTransition : default, now);
             cameraState = packet;
             return;
         }
@@ -172,28 +215,61 @@ internal sealed partial class AdvancedLogicPresentation
 
     internal void RenderCamera(CameraFollow follow)
     {
-        if (HeadlessLobbyService.IsHeadlessMode || cameraState.Flags == 0 && Time.unscaledTime >= shakeEnd
-            || !LogicTickService.IsLoadedMapEpoch(epoch, scene) || follow != CameraFollow.cam) return;
+        if (HeadlessLobbyService.IsHeadlessMode || !LogicTickService.IsLoadedMapEpoch(epoch, scene) || follow != CameraFollow.cam) return;
+        var now = Time.unscaledTime;
+        var shake = now < shakeEnd;
+        var positionProgress = positionBlend.Progress(now);
+        var zoomProgress = zoomBlend.Progress(now);
+        var positionOverride = cameraState.IsActive || positionProgress < 1f;
+        var zoomOverride = (cameraState.Flags & AdvancedPresentationPacket.Zoom) != 0 || zoomProgress < 1f;
+        if (!zoomOverride) RestorePixelPerfectCamera();
+        if (!positionOverride && !zoomOverride && !shake)
+        {
+            sampledCamera = null;
+            return;
+        }
+
         var camera = Camera.main;
+        if (suspendedPixelPerfectCamera != null
+            && (camera == null || suspendedPixelPerfectCamera.gameObject != camera.gameObject)) RestorePixelPerfectCamera();
         if (camera == null || !camera.orthographic || camera.gameObject.scene.handle != scene) return;
         RestoreCamera();
         renderedCamera = camera;
         normalPosition = camera.transform.position;
         normalZoom = camera.orthographicSize;
-        var now = Time.unscaledTime;
-        var shake = now < shakeEnd;
-        restorePosition = cameraState.IsActive || shake;
-        restoreZoom = (cameraState.Flags & AdvancedPresentationPacket.Zoom) != 0;
+        if (zoomOverride && suspendedPixelPerfectCamera == null
+            && camera.TryGetComponent<PixelPerfectCamera>(out var pixelPerfect) && pixelPerfect.enabled)
+        {
+            suspendedPixelPerfectCamera = pixelPerfect;
+            pixelPerfect.enabled = false;
+        }
+
+        if (positionBlend.Capture)
+        {
+            positionStart = sampledCamera == camera && hasCameraPosition ? cameraPosition : (Vector2)normalPosition;
+            positionBlend.Capture = false;
+        }
+        if (zoomBlend.Capture)
+        {
+            zoomStart = sampledCamera == camera && hasCameraZoom ? cameraZoom : normalZoom;
+            zoomBlend.Capture = false;
+        }
+
+        if ((cameraState.Flags & AdvancedPresentationPacket.Follow) != 0)
+            trackedPosition = Vector2.Lerp(trackedPosition, cameraState.Position, 1 - Mathf.Exp(-Time.unscaledDeltaTime * 14));
+        var position = cameraState.IsActive ? trackedPosition : (Vector2)normalPosition;
+        var zoom = (cameraState.Flags & AdvancedPresentationPacket.Zoom) != 0 ? cameraState.A : normalZoom;
+        cameraPosition = positionProgress < 1f ? Vector2.Lerp(positionStart, position, positionProgress) : position;
+        cameraZoom = zoomProgress < 1f ? Mathf.Lerp(zoomStart, zoom, zoomProgress) : zoom;
+        sampledCamera = camera;
+        hasCameraPosition = positionOverride;
+        hasCameraZoom = zoomOverride;
+
+        restorePosition = positionOverride || shake;
+        restoreZoom = zoomOverride;
         if (restorePosition)
         {
-            var position = normalPosition;
-            if (cameraState.IsActive)
-            {
-                if ((cameraState.Flags & AdvancedPresentationPacket.Follow) != 0)
-                    trackedPosition = Vector2.Lerp(trackedPosition, cameraState.Position, 1 - Mathf.Exp(-Time.unscaledDeltaTime * 14));
-                position.x = trackedPosition.x;
-                position.y = trackedPosition.y;
-            }
+            position = cameraPosition;
             if (shake)
             {
                 var elapsed = now - shakeStart;
@@ -201,12 +277,12 @@ internal sealed partial class AdvancedLogicPresentation
                 position.x += Mathf.Sin(elapsed * 97) * strength;
                 position.y += Mathf.Sin(elapsed * 131) * strength;
             }
-            projectedPosition = position;
+            projectedPosition = new Vector3(position.x, position.y, normalPosition.z);
             camera.transform.position = projectedPosition;
         }
         if (restoreZoom)
         {
-            projectedZoom = cameraState.A;
+            projectedZoom = cameraZoom;
             camera.orthographicSize = projectedZoom;
         }
     }
@@ -224,10 +300,19 @@ internal sealed partial class AdvancedLogicPresentation
         restorePosition = restoreZoom = false;
     }
 
+    private void RestorePixelPerfectCamera()
+    {
+        if (suspendedPixelPerfectCamera != null) suspendedPixelPerfectCamera.enabled = true;
+        suspendedPixelPerfectCamera = null;
+    }
+
     internal void Dispose()
     {
         RestoreCamera();
+        RestorePixelPerfectCamera();
         cameraState = default;
+        positionBlend = zoomBlend = default;
+        sampledCamera = null;
         cameraRevision = shakeRevision = 0;
         messageRevision = 0;
         messageState = default;
