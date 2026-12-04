@@ -11,6 +11,7 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
     internal const byte Zoom = 4;
     internal const byte Spatial = 2;
     internal const byte Loop = 4;
+    internal const uint SoundPath = 1u << 28;
 
     internal readonly int Epoch;
     internal readonly int Session;
@@ -97,15 +98,16 @@ internal readonly struct AdvancedPresentationPacket : IGamePacket
     internal static bool ValidPosition(Vector2 position) => position.x is >= -100000 and <= 100000
         && position.y is >= -100000 and <= 100000;
 
-    private bool Valid => Revision != 0 && Id >= 0 && ValidPosition(Position) && AssetId <= NetworkWireId.ResourceIdMask && (Kind switch
+    private bool Valid => Revision != 0 && Id >= 0 && ValidPosition(Position) && (Kind switch
     {
         AdvancedPresentationKind.Camera => Id == 0 && (Flags & ~7) == 0
             && ((Flags & Follow) == 0 || IsActive) && ((Flags & Zoom) == 0 ? A == 0 : A is >= 2 and <= 30) && B == 0,
         AdvancedPresentationKind.Shake => Id == 0 && Flags == 0 && A is >= 0 and <= 1.5f && B is >= 0.05f and <= 3,
         AdvancedPresentationKind.Sound => Flags == 0 ? A == 0 && B == 0
-            : IsActive && (Flags & ~7) == 0 && A is >= 0 and <= 1 && B is >= 0.25f and <= 3,
+            : IsActive && (Flags & ~7) == 0 && AssetId <= (SoundPath | NetworkWireId.ResourceIdMask)
+                && A is >= 0 and <= 1 && B is >= 0.25f and <= 3,
         AdvancedPresentationKind.Effect => Flags == 0 ? A == 0 && B == 0
-            : Flags == Active && A is > 0 and <= 30 && B == 0,
+            : Flags == Active && AssetId <= NetworkWireId.ResourceIdMask && A is > 0 and <= 30 && B == 0,
         AdvancedPresentationKind.Message => Id == 0 && Flags == 0 && A is >= 0.25f and <= 30 && B == 0
             && Text is { Length: > 0 and <= 192 },
         _ => false

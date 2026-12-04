@@ -434,12 +434,9 @@ internal sealed class AdvancedLogicNode
             if (Operation is "PLAY" or "CREATE")
             {
                 var assetName = data.presentationAsset?.Trim() ?? "";
-                PresentationAssetId = NetworkWireId.FromResourceName(assetName);
                 if (kind == AdvancedLogicKind.Sound)
                 {
-                    var clip = NetworkAvatarManager.FindResourceSoundClip(PresentationAssetId);
-                    if (clip == null || !string.Equals(clip.name, assetName, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Choose a sound from the game resources.");
+                    PresentationAssetId = AdvancedLogicSoundResources.Resolve(assetName);
                     PresentationFlags = (byte)(data.soundMode?.Trim().ToUpperInvariant() switch
                     {
                         "2D" => AdvancedPresentationPacket.Active,
@@ -451,6 +448,7 @@ internal sealed class AdvancedLogicNode
                 }
                 else
                 {
+                    PresentationAssetId = NetworkWireId.FromResourceName(assetName);
                     var prefab = AdvancedLogicEffectResources.Find(PresentationAssetId);
                     if (prefab == null || !string.Equals(prefab.name, assetName, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("Choose a particle effect from the game resources.");

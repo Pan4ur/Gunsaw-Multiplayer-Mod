@@ -420,12 +420,8 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
 
     private static CustomPropField SoundField()
     {
-        var field = Text("Sound", "Game sound name", d => d.presentationAsset, (d, s) => d.presentationAsset = s);
-        field.ChoiceSource = _ =>
-        {
-            NetworkAvatarManager.LoadPlayerSoundClips();
-            return CustomPropField.NamedChoices(NetworkAvatarManager.playerSoundClips.Values.Where(clip => clip != null).Select(clip => clip.name));
-        };
+        var field = Text("Sound", "Game sound resource path", d => d.presentationAsset, (d, s) => d.presentationAsset = s);
+        field.ChoiceSource = _ => CustomPropField.NamedChoices(AdvancedLogicSoundResources.Paths);
         return field;
     }
 

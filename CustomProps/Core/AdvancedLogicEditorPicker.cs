@@ -132,6 +132,7 @@ internal sealed partial class CustomPropEditorController
         const float width = 456f;
         const float rowHeight = 34f;
         const float rowStep = 38f;
+        const int pageSize = 128;
         var candidates = choices.OrderBy(choice => choice.Name, StringComparer.OrdinalIgnoreCase).ToArray();
         var viewHeight = Mathf.Clamp(candidates.Length, 3, 8) * rowStep;
         var panel = CreateSettingsPanel(title, new Vector2(width + 24f, viewHeight + 134f), out logicPickerDialog);
@@ -166,6 +167,19 @@ internal sealed partial class CustomPropEditorController
             }
         }
 
+        var page = 0;
+        Button? previous = null;
+        Button? next = null;
+        TMP_Text? pageLabel = null;
+        if (candidates.Length > pageSize)
+        {
+            previous = EditorPanelButton(panel, "<", new Vector2(40, 34), () => { page--; Refresh(query.text); }).GetComponent<Button>();
+            next = EditorPanelButton(panel, ">", new Vector2(40, 34), () => { page++; Refresh(query.text); }).GetComponent<Button>();
+            ((RectTransform)previous.transform).anchoredPosition = new Vector2(-width / 2 + 20, -top + 22);
+            ((RectTransform)next.transform).anchoredPosition = new Vector2(width / 2 - 20, -top + 22);
+            pageLabel = SettingsText(panel, "", new Vector2(-126, -top + 22), new Vector2(100, 34), 16);
+        }
+
         void Refresh(string term)
         {
             foreach (Transform child in content)
@@ -173,8 +187,21 @@ internal sealed partial class CustomPropEditorController
                 child.gameObject.SetActive(false);
                 Destroy(child.gameObject);
             }
-            var visible = candidates.Where(choice => choice.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0
-                || choice.Value.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0).Take(128).ToArray();
+            var matches = candidates.Where(choice => choice.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0
+                || choice.Value.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+            var pageCount = Math.Max(1, (matches.Length + pageSize - 1) / pageSize);
+            page = Mathf.Clamp(page, 0, pageCount - 1);
+            if (pageLabel != null)
+            {
+                var showPages = pageCount > 1;
+                pageLabel.gameObject.SetActive(showPages);
+                previous!.gameObject.SetActive(showPages);
+                next!.gameObject.SetActive(showPages);
+                previous.interactable = page > 0;
+                next.interactable = page + 1 < pageCount;
+                pageLabel.text = $"{page + 1} / {pageCount}";
+            }
+            var visible = matches.Skip(page * pageSize).Take(pageSize).ToArray();
             content.sizeDelta = new Vector2(width, Mathf.Max(viewHeight, rowStep * visible.Length));
             if (visible.Length == 0)
             {
@@ -195,7 +222,11 @@ internal sealed partial class CustomPropEditorController
             scroll.verticalNormalizedPosition = 1;
         }
 
-        query.onValueChanged.AddListener(Refresh);
+        query.onValueChanged.AddListener(term =>
+        {
+            page = 0;
+            Refresh(term);
+        });
         query.onSubmit.AddListener(value =>
         {
             var text = value.Trim();

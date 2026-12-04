@@ -101,7 +101,7 @@ internal sealed partial class AdvancedLogicPresentation
 
     private ClientItem? StartAudio(AdvancedPresentationPacket packet)
     {
-        var clip = NetworkAvatarManager.FindResourceSoundClip(packet.AssetId);
+        var clip = AdvancedLogicSoundResources.Find(packet.AssetId);
         if (clip == null) return null;
         var gameObject = new GameObject("Advanced Logic Sound", typeof(AudioSource));
         gameObject.transform.SetParent(root, false);

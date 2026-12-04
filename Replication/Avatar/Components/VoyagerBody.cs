@@ -27,6 +27,14 @@ public class VoyagerBody
             renderer.color = color;
         }
 
+        foreach (var renderer in layout.SeasonalHatRenderers)
+        {
+            if (renderer == null) continue;
+            var color = renderer.color;
+            color.a = !renderer.transform.IsChildOf(layout.Root) ? 1f : visibility <= 0.001f ? 0f : Mathf.Lerp(color.a, visibility, blend);
+            renderer.color = color;
+        }
+
         foreach (var line in layout.ScarfLines)
         {
             if (line == null) continue;
@@ -70,6 +78,8 @@ public class VoyagerBody
             .Select(t => t.r).ToList();
 
         var scarves = body.GetComponentsInChildren<ScarfPhysics>(true);
+        var seasonalHatRenderers = body.GetComponentsInChildren<SantaHatScript>(true)
+            .SelectMany(hat => hat.GetComponentsInChildren<SpriteRenderer>(true)).ToArray();
         var scarfLines = new List<LineRenderer>();
         foreach (var scarf in scarves)
             if (scarf != null && scarf.pointRenderer != null)
@@ -80,6 +90,7 @@ public class VoyagerBody
             Root = body.transform,
             HasCamo = body.GetComponentInChildren<CarverCamo>(true) != null,
             AlphaRenderers = [.. alphaRenderers],
+            SeasonalHatRenderers = seasonalHatRenderers,
             ScarfLines = [.. scarfLines]
         };
         visualLayouts[body] = layout;
@@ -91,6 +102,7 @@ public class VoyagerBody
         internal Transform Root;
         internal bool HasCamo;
         internal SpriteRenderer[] AlphaRenderers = [];
+        internal SpriteRenderer[] SeasonalHatRenderers = [];
         internal LineRenderer[] ScarfLines = [];
     }
 }
