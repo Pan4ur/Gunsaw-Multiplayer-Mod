@@ -28,6 +28,12 @@ public sealed class CustomPropField
     public Action<object, string> Write;
     internal string? ExpectedType;
     internal bool IsValueInput;
+    internal (string Name, string Value)[]? Choices;
+    internal Func<object, IEnumerable<(string Name, string Value)>>? ChoiceSource;
+    internal bool HasChoices => Choices != null || ChoiceSource != null;
+
+    internal static IEnumerable<(string Name, string Value)> NamedChoices(IEnumerable<string> names) =>
+        names.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase).Select(name => (name, name));
     public string SecondaryPlaceholder;
     public CustomPropFieldType SecondaryType;
     public Func<object, string> ReadSecondary;
@@ -164,6 +170,18 @@ public abstract class CustomPropDefinition<TData> : ICustomPropDefinition
                 int parsed;
                 if (int.TryParse(text, out parsed)) setter((TData)value, Mathf.Max(minimum, parsed));
             });
+    }
+
+    protected static CustomPropField IntegerChoice(
+        string label,
+        string placeholder,
+        Func<TData, int> getter,
+        Action<TData, int> setter,
+        params string[] choices)
+    {
+        var field = Integer(label, placeholder, getter, setter, 0);
+        field.Choices = choices.Select((choice, index) => ($"{index} · {choice}", index.ToString())).ToArray();
+        return field;
     }
 
     protected static CustomPropField Float(

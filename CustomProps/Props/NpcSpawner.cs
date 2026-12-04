@@ -67,19 +67,34 @@ internal sealed class NpcSpawnerPropDefinition : CustomPropDefinition<NpcSpawner
                 fields = new[]
                 {
                     Integer("Activation ID", "Signal ID", value => value.activationId, (value, number) => value.activationId = number, 0),
-                    Text("Species", "Random or species name", value => value.species, (value, text) => value.species = text),
-                    Text("Weapon", "None, Random or weapon name", value => value.weapon, (value, text) => value.weapon = text),
+                    SpeciesField(),
+                    WeaponField(),
                     FloatIntegerPair(
                         "Interval / Limit",
                         "Seconds", value => value.interval, (value, number) => value.interval = number, 0f,
                         "Limit count", value => value.aliveLimit, (value, number) => value.aliveLimit = number, 0
                     ),
-                    Integer("Mode / Team", "0 off / 1 on / 2 on enable", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 2), 0),
+                    IntegerChoice("Mode / Team", "0 off / 1 on / 2 on enable", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 2), "Off until activated", "On initially", "Spawn once per activation"),
                     Text("Team", "NPC team", value => value.team, (value, text) => value.team = text)
                 };
             }
             return fields;
         }
+    }
+
+    private static CustomPropField SpeciesField()
+    {
+        var field = Text("Species", "Random or species name", value => value.species, (value, text) => value.species = text);
+        field.ChoiceSource = _ => CustomPropField.NamedChoices(NpcSpawnerRuntime.NpcNames());
+        return field;
+    }
+
+    private static CustomPropField WeaponField()
+    {
+        var field = Text("Weapon", "None, Random or weapon name", value => value.weapon, (value, text) => value.weapon = text);
+        field.ChoiceSource = _ => CustomPropField.NamedChoices(new[] { "None", "Random" }
+            .Concat(NpcSpawnerRuntime.WeaponPresets().Where(preset => preset != null).Select(preset => preset.name)));
+        return field;
     }
 
     public override void CreateRuntime(GameObject gameObject, NpcSpawnerData data)
@@ -163,7 +178,7 @@ internal sealed class NpcSpawnerRuntime : MonoBehaviour, IActivationIdReceiver
             yield break;
         }
 
-        var presets = Resources.LoadAll<WeaponPreset>("Weapons");
+        var presets = WeaponPresets();
         WeaponPreset selected = null;
         if (string.Equals(weapon, "Random", StringComparison.OrdinalIgnoreCase))
         {
@@ -221,41 +236,32 @@ internal sealed class NpcSpawnerRuntime : MonoBehaviour, IActivationIdReceiver
         body.weapon = weapon;
     }
 
+    internal static WeaponPreset[] WeaponPresets() => Resources.LoadAll<WeaponPreset>("Weapons");
+
+    internal static IEnumerable<string> NpcNames() => new[] { "Random" }
+        .Concat(NpcPrefabs().Select(candidate => candidate.Prefab.name));
+
     internal static GameObject SelectNpcPrefab(string species)
     {
-        var choices = new List<GameObject>();
         var random = string.IsNullOrEmpty(species) || string.Equals(species, "Random", StringComparison.OrdinalIgnoreCase);
-        AddNpcResources(choices, Resources.LoadAll<GameObject>("Enemies"), species, random);
-
-        foreach (var candidate in Resources.FindObjectsOfTypeAll<GameObject>())
-        {
-            if (candidate == null || candidate.scene.IsValid() || candidate.transform.parent != null ||
-                candidate.GetComponentInChildren<AIScript>(true) == null) continue;
-            var body = candidate.GetComponentInChildren<BodyScript>(true);
-            if (!IsSpawnableBody(body)) continue;
-            if (!random && !string.Equals(body.speciesName, species, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(candidate.name, species, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!choices.Contains(candidate)) choices.Add(candidate);
-        }
-
-        return choices.Count == 0 ? null : choices[UnityEngine.Random.Range(0, choices.Count)];
+        var choices = NpcPrefabs().Where(candidate => random || string.Equals(candidate.Body.speciesName, species, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(candidate.Prefab.name, species, StringComparison.OrdinalIgnoreCase)).Select(candidate => candidate.Prefab).ToArray();
+        return choices.Length == 0 ? null : choices[UnityEngine.Random.Range(0, choices.Length)];
     }
 
-    private static void AddNpcResources(List<GameObject> choices, GameObject[] resources, string species, bool random)
+    private static IEnumerable<(GameObject Prefab, BodyScript Body)> NpcPrefabs()
     {
-        if (resources == null) return;
-        foreach (var candidate in resources)
+        var resources = Resources.LoadAll<GameObject>("Enemies");
+        var loaded = Resources.FindObjectsOfTypeAll<GameObject>().Where(candidate => candidate != null && !candidate.scene.IsValid());
+        foreach (var candidate in resources.Concat(loaded).Distinct())
         {
             if (candidate == null || candidate.transform.parent != null ||
                 candidate.GetComponentInChildren<AIScript>(true) == null) continue;
             var body = candidate.GetComponentInChildren<BodyScript>(true);
-            if (!IsSpawnableBody(body)) continue;
-            if (!random && !string.Equals(body.speciesName, species, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(candidate.name, species, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!choices.Contains(candidate)) choices.Add(candidate);
+            if (IsSpawnableBody(body)) yield return (candidate, body);
         }
     }
-    
+
     private static bool IsSpawnableBody(BodyScript body)
     {
         if (body == null)

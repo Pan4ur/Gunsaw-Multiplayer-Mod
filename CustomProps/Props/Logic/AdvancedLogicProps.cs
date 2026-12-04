@@ -62,30 +62,30 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
                 Integer("Stop", "Execution ID", d => d.stopInput, (d, n) => d.stopInput = n, -1),
                 Integer("Reset", "Execution ID", d => d.resetInput, (d, n) => d.resetInput = n, -1),
                 A("Duration (seconds)"), Output("Tick"), Alternate("Finished", "Execution ID"), Result],
-            AdvancedLogicKind.DetectorEvent => [DetectorId, Operation("Transition", "Enter or Leave"), Out,
+            AdvancedLogicKind.DetectorEvent => [DetectorId, Operation("Transition", "Enter, Leave"), Out,
                 Integer("Player", "Value ID", d => d.result, (d, n) => d.result = n, -1),
                 Integer("Entity", "Value ID", d => d.indexResult, (d, n) => d.indexResult = n, -1),
                 Integer("Occupant count", "Value ID", d => d.keyResult, (d, n) => d.keyResult = n, -1),
                 Integer("Is occupied", "Value ID", d => d.occupiedResult, (d, n) => d.occupiedResult = n, -1)],
-            AdvancedLogicKind.DetectorState => [DetectorId, Operation("Property", "Count or IsOccupied"), Result],
+            AdvancedLogicKind.DetectorState => [DetectorId, Operation("Property", "Count, IsOccupied"), Result],
             AdvancedLogicKind.PlayerEvent => [Operation("Event", "Joined, Left, Spawned, Respawned, Died, Killed, Damaged, Healed, Unconscious, Recovered, SpeciesChanged, TeamChanged, VehicleEntered, VehicleExited, WeaponChanged, WeaponFired, WeaponReloaded, WeaponPickedUp, WeaponDropped, WeaponHit, ItemAdded, ItemRemoved, Carried, Dropped, Grabbed, Released"), Out,
                 Integer("Player", "Value ID", d => d.result, (d, n) => d.result = n, -1),
                 Integer("Body", "Value ID", d => d.indexResult, (d, n) => d.indexResult = n, -1),
                 Integer("Position", "Value ID", d => d.keyResult, (d, n) => d.keyResult = n, -1),
                 Integer("Victim", "Value ID for Killed, Died or WeaponHit", d => d.occupiedResult, (d, n) => d.occupiedResult = n, -1)],
             AdvancedLogicKind.CustomInput => [Integer("Action ID", "Nonnegative ID", d => d.actionId, (d, n) => d.actionId = n, 0),
-                Operation("Mode", "Pressed, Released, Held or Axis"),
-                Text("Key / positive key", "Unity key name", d => d.b, (d, s) => d.b = s),
-                Text("Negative key", "Only used in Axis mode", d => d.c, (d, s) => d.c = s), Out,
+                Operation("Mode", "Pressed, Released, Held, Axis"),
+                InputKey("Key / positive key", "Unity key name", d => d.b, (d, s) => d.b = s),
+                InputKey("Negative key", "Only used in Axis mode", d => d.c, (d, s) => d.c = s), Out,
                 Integer("Player", "Value ID", d => d.result, (d, n) => d.result = n, -1),
                 Integer("Action", "Value ID", d => d.indexResult, (d, n) => d.indexResult = n, -1),
                 Integer("Input value", "Value ID", d => d.keyResult, (d, n) => d.keyResult = n, -1)],
             AdvancedLogicKind.Hud => [In, Integer("Element ID", "Nonnegative ID", d => d.hudId, (d, n) => d.hudId = n, 0),
                 Operation("Operation", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.Hud)),
-                Text("Element type", "Text, Image, Progress Bar, Panel or Button", d => d.hudKind, (d, s) => d.hudKind = s),
-                Text("Audience", "All, Player or Team", d => d.hudAudience, (d, s) => d.hudAudience = s), A("Player or team"),
+                ChoiceText("Element type", "Text, Image, Progress Bar, Panel, Button", d => d.hudKind, (d, s) => d.hudKind = s),
+                ChoiceText("Audience", "All, Player, Team", d => d.hudAudience, (d, s) => d.hudAudience = s), A("Player or team"),
                 B("Text, image ID or progress"),
-                Text("Anchor", "TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom or BottomRight",
+                ChoiceText("Anchor", "TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight",
                     d => d.hudAnchor, (d, s) => d.hudAnchor = s),
                 Text("Position", "X,Y offset in reference pixels", d => d.hudPosition, (d, s) => d.hudPosition = s),
                 Text("Size", "Width,Height in reference pixels", d => d.hudSize, (d, s) => d.hudSize = s),
@@ -103,12 +103,12 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
             AdvancedLogicKind.Sound => [In, Operation("Operation", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.Sound)),
                 Integer("Sound ID", "Nonnegative ID", d => d.presentationId, (d, n) => d.presentationId = n, 0),
                 A("Recipient (Play) or amount"), B("Spatial position"), Output("Queued"), Alternate("Error", "Execution ID"),
-                Text("Sound", string.Join(", ", AdvancedPresentationPacket.SoundNames), d => d.presentationAsset, (d, s) => d.presentationAsset = s),
-                Text("Playback", "2D, Spatial, 2DLoop or SpatialLoop", d => d.soundMode, (d, s) => d.soundMode = s)],
+                SoundField(),
+                ChoiceText("Playback", "2D, Spatial, 2DLoop, SpatialLoop", d => d.soundMode, (d, s) => d.soundMode = s)],
             AdvancedLogicKind.Effect => [In, Operation("Operation", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.Effect)),
                 Integer("Effect ID", "Nonnegative ID", d => d.presentationId, (d, n) => d.presentationId = n, 0),
                 A("Recipient (null = all)"), B("World position"), Output("Queued"), Alternate("Error", "Execution ID"),
-                Text("Effect", string.Join(", ", AdvancedPresentationPacket.EffectNames), d => d.presentationAsset, (d, s) => d.presentationAsset = s),
+                EffectField(),
                 Text("Lifetime", "Seconds, up to 30", d => d.c, (d, s) => d.c = s)],
             AdvancedLogicKind.GameProperty => [Operation("Property", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.GameProperty)),
                 A("Player, NPC, entity or prop"), Result],
@@ -122,8 +122,8 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
             AdvancedLogicKind.NpcAction => [In, Operation("Action", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.NpcAction)),
                 A("NPC"), B("Target, Boolean, team, position or weapon"), Output("Done"), Alternate("Error", "Execution ID")],
             AdvancedLogicKind.EntityTemplate => [Integer("Template ID", "Nonnegative ID", d => d.templateId, (d, n) => d.templateId = n, -1),
-                Operation("Kind", "Crate or NPC"),
-                Text("Prefab or species", "Crate prefab name or NPC species", d => d.a, (d, s) => d.a = s),
+                Operation("Kind", "Crate, NPC"),
+                EntityPrefab(),
                 Text("NPC team", "Optional team", d => d.b, (d, s) => d.b = s)],
             AdvancedLogicKind.EntityAction => [In, Operation("Action", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.EntityAction)),
                 A("Template ID or entity"), B("Position, tag or amount"), Output("Done"), Alternate("Error", "Execution ID"), Result],
@@ -134,8 +134,6 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
                 Output("Done"), Alternate("Error", "Execution ID"), Result],
             AdvancedLogicKind.PropAction => [In, Operation("Action", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.PropAction)),
                 A("PropRef"), B("Activation ID, Boolean or message"), Output("Done"), Alternate("Error", "Execution ID")],
-            AdvancedLogicKind.PlayerModel => [In, Operation("Action", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.PlayerModel)), A("Player"),
-                B("Built-in crate prefab"), Output("Queued"), Alternate("Error", "Execution ID")],
             AdvancedLogicKind.IsValid => [A("Reference"), Result],
             AdvancedLogicKind.QueryPlayers => [In, Operation("Query", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.QueryPlayers)), A("Team"), Out, Result],
             AdvancedLogicKind.QueryNpcs => [In, Out, Result],
@@ -245,7 +243,6 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
         AdvancedLogicKind.QueryEntities => "Query Entities and Props",
         AdvancedLogicKind.QueryFilter => "Query Filter",
         AdvancedLogicKind.PropAction => "Prop Action",
-        AdvancedLogicKind.PlayerModel => "Player Model",
         AdvancedLogicKind.RoundAction => "Round Action",
         AdvancedLogicKind.GameAction => "Game Action",
         AdvancedLogicKind.AddonProperty => "Addon Property",
@@ -302,7 +299,6 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
             AdvancedLogicKind.QueryEntities => "AllEntities",
             AdvancedLogicKind.QueryFilter => "Type",
             AdvancedLogicKind.PropAction => "Activate",
-            AdvancedLogicKind.PlayerModel => "Restore",
             AdvancedLogicKind.SetProperty => "Velocity",
             AdvancedLogicKind.CustomInput => "Pressed",
             AdvancedLogicKind.Hud => "Create",
@@ -385,7 +381,7 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
         if (LogicTickService.CanSimulate || Kind == AdvancedLogicKind.CustomInput)
             gameObject.AddComponent<AdvancedLogicMarker>().Configure(Kind, data);
         if (Kind == AdvancedLogicKind.Hud) LogicTickService.RegisterHud();
-        if (Kind is AdvancedLogicKind.Camera or AdvancedLogicKind.Sound or AdvancedLogicKind.Effect or AdvancedLogicKind.PlayerModel)
+        if (Kind is AdvancedLogicKind.Camera or AdvancedLogicKind.Sound or AdvancedLogicKind.Effect)
             LogicTickService.RegisterPresentation();
     }
 
@@ -398,8 +394,9 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
     private static CustomPropField AddonId => Text("Addon ID", "plugin.guid/name@version", d => d.addonId, (d, s) => d.addonId = s.Trim());
     private static CustomPropField AddonArgument3 => C("Argument 3");
     private static CustomPropField Layers => ValueField("Layer mask", d => d.operation, (d, s) => d.operation = s);
-    private static CustomPropField Scope => Text("Scope", "Map, Round, Local, Event, Player [target], Entity [target]",
-        d => string.IsNullOrEmpty(d.scope) ? "Map" : d.scope, (d, s) => d.scope = s);
+    private static CustomPropField Scope => ChoiceText("Scope", "Map, Round, Local, Event, Player [target], Entity [target]",
+        d => string.IsNullOrEmpty(d.scope) ? "Map" : d.scope, (d, s) => d.scope = s,
+        ["Map", "Round", "Local", "Event", "Player", "Entity"]);
     private static CustomPropField Output(string label) => Integer(label, "Execution ID", d => d.output, (d, n) => d.output = n, -1);
     private static CustomPropField Alternate(string label, string placeholder) => Integer(label, placeholder, d => d.alternate, (d, n) => d.alternate = n, -1);
     private static CustomPropField A(string label) => ValueField(label, d => d.a, (d, s) => d.a = s);
@@ -412,8 +409,63 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
         field.IsValueInput = true;
         return field;
     }
-    private static CustomPropField Operation(string label, string choices) => Text(label, choices, d => d.operation, (d, s) => d.operation = s);
-    private static CustomPropField ComputationOperation(AdvancedLogicKind kind) =>
+    private static CustomPropField InputKey(string label, string placeholder, Func<AdvancedLogicData, string> read,
+        Action<AdvancedLogicData, string> write)
+    {
+        var field = Text(label, placeholder, read, write);
+        field.ChoiceSource = _ => CustomPropField.NamedChoices(Enum.GetValues(typeof(KeyCode)).Cast<KeyCode>()
+            .Where(AdvancedLogicNode.IsMapInputKey).Select(key => key.ToString()));
+        return field;
+    }
+
+    private static CustomPropField SoundField()
+    {
+        var field = Text("Sound", "Game sound name", d => d.presentationAsset, (d, s) => d.presentationAsset = s);
+        field.ChoiceSource = _ =>
+        {
+            NetworkAvatarManager.LoadPlayerSoundClips();
+            return CustomPropField.NamedChoices(NetworkAvatarManager.playerSoundClips.Values.Where(clip => clip != null).Select(clip => clip.name));
+        };
+        return field;
+    }
+
+    private static CustomPropField EffectField()
+    {
+        var field = Text("Effect", "Game particle effect name", d => d.presentationAsset, (d, s) => d.presentationAsset = s);
+        field.ChoiceSource = _ => CustomPropField.NamedChoices(AdvancedLogicEffectResources.Names);
+        return field;
+    }
+
+    private static CustomPropField EntityPrefab()
+    {
+        var field = Text("Prefab or species", "Crate prefab name or NPC species", d => d.a, (d, s) => d.a = s);
+        field.ChoiceSource = data => CustomPropField.NamedChoices(
+            AdvancedLogicGameOperations.NormalizeOperation(AdvancedLogicKind.EntityTemplate, ((AdvancedLogicData)data).operation) == "NPC"
+                ? NpcSpawnerRuntime.NpcNames() : WorldCratePrefabIds.VanillaNames);
+        return field;
+    }
+
+    private static CustomPropField ChoiceText(string label, string placeholder, Func<AdvancedLogicData, string> read,
+        Action<AdvancedLogicData, string> write, string[]? choices = null)
+    {
+        var field = Text(label, placeholder, read, write);
+        field.Choices = (choices ?? placeholder.Split(',')).Select(choice => choice.Trim())
+            .Select(choice => (choice, choice)).ToArray();
+        return field;
+    }
+
+    private CustomPropField Operation(string label, string choices)
+    {
+        var field = ChoiceText(label, choices, d => d.operation, (d, s) => d.operation = s);
+        field.Choices = field.Choices!.Select(choice =>
+        {
+            var aliases = string.Join(" ", AdvancedLogicGameOperations.AliasesFor(Kind, choice.Value));
+            return (aliases.Length == 0 ? choice.Name : $"{choice.Name} ({aliases})", choice.Value);
+        }).ToArray();
+        return field;
+    }
+
+    private CustomPropField ComputationOperation(AdvancedLogicKind kind) =>
         Operation("Operation", AdvancedLogicGameOperations.Choices(kind));
 }
 

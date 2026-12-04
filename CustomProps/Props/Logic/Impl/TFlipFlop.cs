@@ -25,7 +25,7 @@ internal sealed class TFlipFlopDefinition : CustomPropDefinition<TFlipFlopData>
         Integer("CLK", "Activation ID", value => value.clock, (value, number) => value.clock = number, -1),
         Integer("Q", "Activation ID", value => value.q, (value, number) => value.q = number, -1),
         Integer("/Q", "Activation ID", value => value.notQ, (value, number) => value.notQ = number, -1),
-        Integer("Initial Q", "0 or 1", value => value.initialQ, (value, number) => value.initialQ = number > 0 ? 1 : 0, 0)
+        IntegerChoice("Initial Q", "0 or 1", value => value.initialQ, (value, number) => value.initialQ = number > 0 ? 1 : 0, "Low", "High")
     };
 
     public override void CreateRuntime(GameObject gameObject, TFlipFlopData data) => gameObject.AddComponent<TFlipFlopRuntime>().Configure(data);

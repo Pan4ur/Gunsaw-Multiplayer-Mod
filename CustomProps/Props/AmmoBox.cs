@@ -21,9 +21,9 @@ internal sealed class AmmoBoxPropDefinition : CustomPropDefinition<AmmoBoxData>
 
     public override CustomPropField[] Fields => fields ??= new []
     {
-        Integer("Ammo type", AmmoTypes, value => value.ammoType, (value, number) => value.ammoType = Mathf.Min(number, 3), 0),
+        IntegerChoice("Ammo type", AmmoTypes, value => value.ammoType, (value, number) => value.ammoType = Mathf.Min(number, 3), "Pistol", "Rifle", "Heavy", "Grenades"),
         Integer("Amount", "Rounds per use", value => value.amount, (value, number) => value.amount = Mathf.Min(number, LobbyAmmoRules.MaxAmount), 1),
-        Integer("One time use", "0 - off, 1 - on per player", value => value.oneTimeUse, (value, number) => value.oneTimeUse = Mathf.Min(number, 1), 0),
+        IntegerChoice("One time use", "0 - off, 1 - on per player", value => value.oneTimeUse, (value, number) => value.oneTimeUse = Mathf.Min(number, 1), "Off", "On per player"),
         Integer("Cooldown", "Seconds", value => value.cooldown, (value, number) => value.cooldown = number, 0)
     };
 

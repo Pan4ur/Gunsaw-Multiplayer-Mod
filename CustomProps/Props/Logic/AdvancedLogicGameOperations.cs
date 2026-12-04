@@ -179,11 +179,6 @@ internal static class AdvancedLogicGameOperations
         [Kind.TeleportPlayer] = new(3, -1, true,
             [new("Teleport", [player, position, new("Reset velocity", Type.Boolean)], null, Context.PlayerOwner, Cost.Direct, Mode.All)],
             argumentFields: [1, 2, 3], fixedOperation: true),
-        [Kind.PlayerModel] = new(2, -1, true,
-        [
-            new("Set", [player, new("Built-in crate prefab", Type.String)], null, Context.ClientPresentation, Cost.Spawn, Mode.All),
-            new("Restore", [player], null, Context.ClientPresentation, Cost.Direct, Mode.All)
-        ]),
         [Kind.Camera] = new(3, -1, true,
         [
             Present("SetPosition", [recipient, position]), Present("FollowEntity", [recipient, entity]),

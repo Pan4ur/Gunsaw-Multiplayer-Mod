@@ -313,7 +313,7 @@ internal static class AdvancedLogicCopy
             or AdvancedLogicKind.WaitUntil or AdvancedLogicKind.CallFunction or AdvancedLogicKind.Timer or AdvancedLogicKind.WaitEvent
             or AdvancedLogicKind.TeleportPlayer or AdvancedLogicKind.PlayerAction or AdvancedLogicKind.RoundAction
             or AdvancedLogicKind.PhysicsAction or AdvancedLogicKind.NpcAction or AdvancedLogicKind.EntityAction
-            or AdvancedLogicKind.PropAction or AdvancedLogicKind.PlayerModel or AdvancedLogicKind.SetProperty or AdvancedLogicKind.QueryFilter or AdvancedLogicKind.Hud
+            or AdvancedLogicKind.PropAction or AdvancedLogicKind.SetProperty or AdvancedLogicKind.QueryFilter or AdvancedLogicKind.Hud
             or AdvancedLogicKind.Camera or AdvancedLogicKind.Sound or AdvancedLogicKind.Effect or AdvancedLogicKind.GameAction
             or AdvancedLogicKind.AddonAction or AdvancedLogicKind.AddonQuery or AdvancedLogicKind.Random;
 

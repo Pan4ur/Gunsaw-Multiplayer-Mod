@@ -610,7 +610,6 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
 
         foreach (var definition in CustomPropRegistry.All)
         {
-            if (definition is AdvancedLogicDefinition { Kind: AdvancedLogicKind.PlayerModel }) continue;
             var captured = definition;
             var category = captured.EditorCategory;
             if (category == CustomPropCategory.AdvancedLogic && advancedLogicPalette == null)
@@ -1159,7 +1158,6 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         var inputs = GetInputs();
         var fields = DisplayedFields(marker);
         var definition = marker.Definition as AdvancedLogicDefinition;
-        var operation = definition != null ? OperationField(definition) : null;
         var reference = definition != null && marker.Instance.Data is AdvancedLogicData data
             ? MapUidField(definition, data, fields) ?? fields.FirstOrDefault(IsReferenceInput) : null;
         var labels = logicLayout ? PrepareLogicInspector(inputs, fields) : GetLabels();
@@ -1184,7 +1182,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
 
             var field = fields[fieldIndex];
             SetEditable(input);
-            SetFieldPicker(input, !secondary && (field == operation || field == reference)
+            SetFieldPicker(input, !secondary && (field.HasChoices || field == reference)
                 ? () => OpenInspectorFieldPicker(marker, field) : null);
             if (!secondary && labels[index] != null)
             {

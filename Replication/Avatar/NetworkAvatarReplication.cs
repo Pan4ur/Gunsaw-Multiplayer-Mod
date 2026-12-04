@@ -1251,10 +1251,8 @@ internal class NetworkAvatarReplication : MonoBehaviour
             return;
         }
 
-        LoadPlayerSoundClips();
-        
-        AudioClip sound;
-        if (playerSoundClips.TryGetValue(packet.SoundId, out sound) && sound != null)
+        var sound = FindResourceSoundClip(packet.SoundId);
+        if (sound != null)
             Sound.Play(sound, new Vector2(packet.PositionX, packet.PositionY), false, false, null, packet.Volume / 64f, packet.Pitch / 64f);
     }
 

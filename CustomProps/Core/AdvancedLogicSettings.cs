@@ -99,6 +99,8 @@ internal sealed partial class CustomPropEditorController
                 else if (registered.HasResult)
                     operationFields.Add(fields[index]);
             }
+            if (definition.Kind is AdvancedLogicKind.Sound or AdvancedLogicKind.Effect && operationFields.Remove(fields[7]))
+                operationFields.Insert(3, fields[7]);
             return displayedFields = operationFields.ToArray();
         }
         var operation = AdvancedLogicGameOperations.NormalizeOperation(definition.Kind, data.operation);
@@ -133,7 +135,19 @@ internal sealed partial class CustomPropEditorController
     }
 
     private static CustomPropField WithLogicHint(CustomPropField field, string label, string hint) =>
-        new(label, hint, field.Type, field.Read, field.Write) { ExpectedType = hint, IsValueInput = field.IsValueInput };
+        new(label, hint, field.Type, field.Read, field.Write)
+        {
+            ExpectedType = hint,
+            IsValueInput = field.IsValueInput,
+            ChoiceSource = label switch
+            {
+                "Weapon" => _ => CustomPropField.NamedChoices(WeaponPresetProvider.AllWeapons()
+                    .Where(preset => AdvancedPlayerActionPacket.IsShortName(preset.name)).Select(preset => preset.name)),
+                "Species" => _ => CustomPropField.NamedChoices(NetworkAvatarManager.SwapCharacterNames()),
+                _ => field.ChoiceSource
+            },
+            Choices = field.Choices
+        };
 
     internal bool AdvancedSettingsOpen => logicPickerDialog != null || propDetailsDialog != null
         || Time.frameCount == advancedSettingsClosedFrame;
@@ -359,9 +373,18 @@ internal sealed partial class CustomPropEditorController
                     StyleInspectorInput(input);
                     var stored = draft[index][column];
                     void Changed(string value) { draft[row][cell] = value; error.text = ""; }
+                    TMP_Dropdown? modePicker = null;
+                    void PickValue(string value)
+                    {
+                        var mode = GetValueInputMode(value);
+                        modePicker?.SetValueWithoutNotify((int)mode);
+                        input.SetTextWithoutNotify(modePicker == null || mode == ValueInputMode.Literal ? value : value.Substring(1));
+                        Changed(value);
+                        Commit();
+                    }
                     if (chooseMode)
                     {
-                        var modePicker = AddValueInputMode(content, input, modeLeft, y, modeWidth - 4, stored, Changed);
+                        modePicker = AddValueInputMode(content, input, modeLeft, y, modeWidth - 4, stored, Changed);
                         modePicker.onValueChanged.AddListener(_ => Commit());
                         if (chooseReference)
                         {
@@ -369,14 +392,7 @@ internal sealed partial class CustomPropEditorController
                             void PickReference()
                             {
                                 if (AdvancedSettingsOpen || !LevelEditorReplication.CanEdit || shownMarker != marker) return;
-                                OpenReferencePicker(marker, field, value =>
-                                {
-                                    var mode = GetValueInputMode(value);
-                                    modePicker.SetValueWithoutNotify((int)mode);
-                                    input.SetTextWithoutNotify(mode == ValueInputMode.Literal ? value : value.Substring(1));
-                                    Changed(value);
-                                    Commit();
-                                }, draft: true);
+                                OpenReferencePicker(marker, field, PickValue, draft: true);
                             }
                             if (field == fields.FirstOrDefault(IsReferenceInput)) SetFieldPicker(input, PickReference);
                             var pick = EditorPanelButton(content, "Select", new Vector2(pickerWidth - gap, 34), PickReference);
@@ -388,6 +404,14 @@ internal sealed partial class CustomPropEditorController
                     {
                         input.SetTextWithoutNotify(stored);
                         input.onValueChanged.AddListener(Changed);
+                    }
+                    if (extended && extraFields[index] is { HasChoices: true } choiceField)
+                    {
+                        SetFieldPicker(input, () =>
+                        {
+                            if (AdvancedSettingsOpen || !LevelEditorReplication.CanEdit || shownMarker != marker) return;
+                            OpenChoicePicker(marker, choiceField, PickValue, draft: true);
+                        });
                     }
                     input.onEndEdit.AddListener(_ => Commit());
                     if (showColor)

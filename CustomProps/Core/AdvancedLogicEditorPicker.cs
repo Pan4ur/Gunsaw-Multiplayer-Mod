@@ -27,7 +27,7 @@ internal sealed partial class CustomPropEditorController
             var field = MapUidField(definition, data, fields) ?? fields.FirstOrDefault(IsReferenceInput);
             if (field != null) OpenInspectorFieldPicker(marker, field);
         }
-        else if (Input.GetKeyDown(KeyCode.O) && OperationField(definition) is { } operation)
+        else if (Input.GetKeyDown(KeyCode.O) && fields.FirstOrDefault(field => field.HasChoices) is { } operation)
             OpenInspectorFieldPicker(marker, operation);
     }
 
@@ -37,36 +37,22 @@ internal sealed partial class CustomPropEditorController
             ? fields.FirstOrDefault(field => field.Write == definition.Fields[2].Write)
             : null;
 
-    private static CustomPropField? OperationField(AdvancedLogicDefinition definition)
-    {
-        var index = definition.Kind switch
-        {
-            AdvancedLogicKind.Hud => 2,
-            AdvancedLogicKind.GameProperty or AdvancedLogicKind.BeforeEvent or AdvancedLogicKind.EntityEvent
-                or AdvancedLogicKind.PlayerEvent or AdvancedLogicKind.CollisionEvent or AdvancedLogicKind.NpcEvent
-                or AdvancedLogicKind.RoundState or AdvancedLogicKind.Vector or AdvancedLogicKind.String or AdvancedLogicKind.Color
-                or AdvancedLogicKind.Math or AdvancedLogicKind.Compare or AdvancedLogicKind.Boolean => 0,
-            AdvancedLogicKind.SetProperty or AdvancedLogicKind.ModifyVariable or AdvancedLogicKind.PlayerAction
-                or AdvancedLogicKind.NpcAction or AdvancedLogicKind.EntityAction or AdvancedLogicKind.PhysicsAction
-                or AdvancedLogicKind.PropAction or AdvancedLogicKind.PlayerModel or AdvancedLogicKind.EventControl
-                or AdvancedLogicKind.QueryEntities or AdvancedLogicKind.QueryPlayers or AdvancedLogicKind.QueryFilter or AdvancedLogicKind.Debug
-                or AdvancedLogicKind.GameAction or AdvancedLogicKind.RoundAction or AdvancedLogicKind.Camera
-                or AdvancedLogicKind.Sound or AdvancedLogicKind.Effect or AdvancedLogicKind.Random => 1,
-            _ => -1
-        };
-        return index < 0 ? null : definition.Fields[index];
-    }
-
     private void OpenInspectorFieldPicker(CustomPropMarker marker, CustomPropField field)
     {
-        if (AdvancedSettingsOpen || !LevelEditorReplication.CanEdit || shownMarker != marker
-            || marker.Definition is not AdvancedLogicDefinition definition || marker.Instance.Data is not AdvancedLogicData data) return;
-        if (field == MapUidField(definition, data, DisplayedFields(marker)))
+        if (AdvancedSettingsOpen || !LevelEditorReplication.CanEdit || shownMarker != marker) return;
+        var data = marker.Instance.Data;
+        if (field.HasChoices)
+        {
+            OpenChoicePicker(marker, field, value => field.Write(data, value));
+            return;
+        }
+        if (marker.Definition is not AdvancedLogicDefinition definition || data is not AdvancedLogicData advanced) return;
+        if (field == MapUidField(definition, advanced, DisplayedFields(marker)))
         {
             var choices = markers.Where(other => other != null && other != marker && other.Definition != null)
                 .Select(other => (Name: string.IsNullOrEmpty(other.Instance.Name) ? other.Definition.DisplayName : other.Instance.Name,
                     Value: other.Instance.Uid));
-            void WriteUid(string value) => field.Write(data, "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"");
+            void WriteUid(string value) => field.Write(data, QuoteLogicString(value));
             OpenLogicPicker(marker, "Select a map prop", choices, WriteUid, submit: value =>
             {
                 if (value[0] is '"' or '@' or '$') field.Write(data, value);
@@ -74,18 +60,19 @@ internal sealed partial class CustomPropEditorController
             });
             return;
         }
-        if (field != OperationField(definition))
-        {
-            OpenReferencePicker(marker, field, value => field.Write(data, value));
-            return;
-        }
-        var options = field.Placeholder.Split(',').Select(option => option.Trim()).Select(option =>
-        {
-            var aliases = string.Join(" ", AdvancedLogicGameOperations.AliasesFor(definition.Kind, option));
-            return (Name: aliases.Length == 0 ? option : $"{option} ({aliases})", Value: option);
-        });
-        OpenLogicPicker(marker, "Select an operation", options, value => field.Write(data, value));
+        OpenReferencePicker(marker, field, value => field.Write(data, value));
     }
+
+    private void OpenChoicePicker(CustomPropMarker marker, CustomPropField field, Action<string> select, bool draft = false)
+    {
+        var choices = field.ChoiceSource?.Invoke(marker.Instance.Data) ?? field.Choices!;
+        OpenLogicPicker(marker, $"Select {field.Label.ToLowerInvariant()}", choices,
+            value => select(field.IsValueInput ? QuoteLogicString(value) : value), draft,
+            submit: value => select(field.IsValueInput && value[0] is not ('"' or '@' or '$') ? QuoteLogicString(value) : value));
+    }
+
+    private static string QuoteLogicString(string value) =>
+        "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t") + "\"";
 
     private static void SetFieldPicker(TMP_InputField? input, Action? open)
     {

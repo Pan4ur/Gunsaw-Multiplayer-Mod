@@ -21,7 +21,7 @@ internal sealed class MedicalStationPropDefinition : CustomPropDefinition<Medica
     // it needs something like Supress
     public override CustomPropField[] Fields => fields ??= new[]
     {
-        Integer("One time use", "0 - off, 1 - on", value => value.oneTimeUse, (value, number) => value.oneTimeUse = Mathf.Clamp(number, 0, 1), 0),
+        IntegerChoice("One time use", "0 - off, 1 - on", value => value.oneTimeUse, (value, number) => value.oneTimeUse = Mathf.Clamp(number, 0, 1), "Off", "On"),
         Integer("Cooldown", "Seconds", value => value.cooldown, (value, number) => value.cooldown = number, 0)
     };
 

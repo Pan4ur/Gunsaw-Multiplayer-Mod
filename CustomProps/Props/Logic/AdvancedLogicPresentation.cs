@@ -36,13 +36,11 @@ internal sealed partial class AdvancedLogicPresentation
     private sealed class Item
     {
         internal AdvancedLogicValue Recipient;
-        internal AdvancedLogicValue Subject;
-        internal string? Text;
         internal Vector2 Position;
         internal float Expires;
         internal float Started;
         internal byte Flags;
-        internal byte Asset;
+        internal uint AssetId;
         internal uint Version;
         internal uint Generation;
         internal float A;
@@ -73,34 +71,8 @@ internal sealed partial class AdvancedLogicPresentation
         }
     }
 
-    internal void Apply(AdvancedLogicUnityWorld world, AdvancedLogicNode node, AdvancedLogicValue first,
-        AdvancedLogicValue second, AdvancedLogicValue third)
+    internal void Apply(AdvancedLogicUnityWorld world, AdvancedLogicNode node, AdvancedLogicValue first, AdvancedLogicValue second, AdvancedLogicValue third)
     {
-        if (node.Kind == AdvancedLogicKind.PlayerModel)
-        {
-            if (first.Player is not AdvancedLogicPlayerRef player || !world.IsValid(first))
-                throw new InvalidOperationException("Player Model requires a current player reference.");
-            if (PropHuntSystem.Enabled)
-                throw new InvalidOperationException("Player Model requires the scripted map to control appearance.");
-            var modelKey = (AdvancedPresentationKind.PlayerModel, (int)player.Peer);
-            if (node.Operation == "RESTORE")
-            {
-                items.Remove(modelKey);
-                return;
-            }
-            if ((!items.ContainsKey(modelKey) && items.Count >= MaxInstances) || (!slots.Contains(modelKey) && slots.Count >= MaxIds))
-                throw new InvalidOperationException("Presentation limit reached.");
-            var modelName = second.String;
-            if (!WorldCratePrefabIds.IsVanilla(modelName) || FindPlayerModel(modelName) == null)
-                throw new InvalidOperationException("Unknown built-in crate model.");
-            slots.Add(modelKey);
-            items[modelKey] = new Item
-            {
-                Subject = first, Text = modelName, Expires = float.PositiveInfinity,
-                Flags = AdvancedPresentationPacket.Active, Version = ++revision, Generation = revision
-            };
-            return;
-        }
         if (node.Kind == AdvancedLogicKind.Camera)
         {
             RequireRecipient(world, first);
@@ -126,8 +98,8 @@ internal sealed partial class AdvancedLogicPresentation
             slots.Add(key);
             items[key] = new Item
             {
-                Recipient = first, Position = position, Flags = node.PresentationFlags, Asset = node.PresentationAsset,
-                Started = now,
+                Recipient = first, Position = position, Flags = node.PresentationFlags,
+                AssetId = node.PresentationAssetId, Started = now,
                 Expires = kind == AdvancedPresentationKind.Sound && (node.PresentationFlags & AdvancedPresentationPacket.Loop) != 0
                     ? float.PositiveInfinity : now + lifetime,
                 Version = ++revision, Generation = revision, A = 1, B = 1
@@ -270,14 +242,12 @@ internal sealed partial class AdvancedLogicPresentation
             }
         }
         PruneClient(now);
-        UpdatePlayerModels(now);
     }
 
     private void Synchronize(AdvancedLogicUnityWorld world, float now)
     {
         foreach (var pair in items)
-            if (pair.Value.Expires <= now || pair.Value.Recipient.Player.HasValue && !world.IsValid(pair.Value.Recipient)
-                || pair.Value.Subject.Player.HasValue && !world.IsValid(pair.Value.Subject))
+            if (pair.Value.Expires <= now || pair.Value.Recipient.Player.HasValue && !world.IsValid(pair.Value.Recipient))
                 expiredItems.Add(pair.Key);
         foreach (var key in expiredItems) items.Remove(key);
         expiredItems.Clear();
@@ -322,8 +292,8 @@ internal sealed partial class AdvancedLogicPresentation
             if (visible ? seen && version == item!.Version : !seen) continue;
             var snapshot = visible
                 ? new AdvancedPresentationPacket(epoch, player.Session, key.Kind, key.Id, ++revision, item!.Generation,
-                    item.Flags, item.Asset, item.Position, key.Kind == AdvancedPresentationKind.Effect ? item.Expires - now : item.A,
-                    key.Kind == AdvancedPresentationKind.Effect ? 0 : item.B, item.Text)
+                    item.Flags, item.AssetId, item.Position, key.Kind == AdvancedPresentationKind.Effect ? item.Expires - now : item.A,
+                    key.Kind == AdvancedPresentationKind.Effect ? 0 : item.B)
                 : new AdvancedPresentationPacket(epoch, player.Session, key.Kind, key.Id, ++revision);
             if (!Deliver(player, local, snapshot)) continue;
             if (visible) view.Sent[key] = item!.Version;

@@ -19,7 +19,7 @@ internal sealed class ConstantGateDefinition : CustomPropDefinition<ConstantGate
     public override CustomPropField[] Fields => fields ??= new[]
     {
         Integer("Output", "Activation ID", value => value.output, (value, number) => value.output = number, -1),
-        Integer("Value", "0 or 1", value => value.value, (value, number) => value.value = number > 0 ? 1 : 0, 0)
+        IntegerChoice("Value", "0 or 1", value => value.value, (value, number) => value.value = number > 0 ? 1 : 0, "Low", "High")
     };
 
     public override void CreateRuntime(GameObject gameObject, ConstantGateData data) => gameObject.AddComponent<ConstantGateRuntime>().Configure(data);

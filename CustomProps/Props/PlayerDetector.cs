@@ -24,21 +24,25 @@ internal sealed class PlayerDetectorDefinition : CustomPropAreaDefinition<Player
         Integer("Out Enter", "Activation ID; -1 = disabled", value => value.outAdd, (value, number) => value.outAdd = number, -1),
         Integer("Out Leave", "Activation ID; -1 = disabled", value => value.outRemove, (value, number) => value.outRemove = number, -1),
         Text("Team", "Empty = everyone; ID, color or name", value => value.team, (value, text) => value.team = text.Trim()),
-        new CustomPropField(
-            "Mode", "0 = each; 1 = first/last; 2 = HIGH", CustomPropFieldType.Integer,
-            value => ((PlayerDetectorData)value).mode.ToString(),
-            (value, text) =>
-            {
-                if (int.TryParse(text, out var number)) ((PlayerDetectorData)value).mode = Mathf.Clamp(number, 0, 2);
-            },
-            "0 = players, 1 = NPCs, 2 = both. Example: 0 @12", CustomPropFieldType.Text,
-            value =>
-            {
-                var data = (PlayerDetectorData)value;
-                return string.IsNullOrEmpty(data.advancedId) ? data.targets.ToString() : $"{data.targets} @{data.advancedId}";
-            },
-            (value, text) => SetTargets((PlayerDetectorData)value, text))
+        IntegerChoice("Mode", "0 = each; 1 = first/last; 2 = HIGH", value => value.mode,
+            (value, number) => value.mode = Mathf.Clamp(number, 0, 2), "Each entry or exit", "First entry or last exit", "High while occupied or empty"),
+        TargetsField()
     };
+
+    private static CustomPropField TargetsField()
+    {
+        var field = Text("Targets", "0 = players, 1 = NPCs, 2 = both. Example: 0 @12",
+            data => TargetValue(data, data.targets), SetTargets);
+        field.ChoiceSource = value =>
+        {
+            var data = (PlayerDetectorData)value;
+            return [("0 · Players", TargetValue(data, 0)), ("1 · NPCs", TargetValue(data, 1)), ("2 · Both", TargetValue(data, 2))];
+        };
+        return field;
+    }
+
+    private static string TargetValue(PlayerDetectorData data, int targets) =>
+        string.IsNullOrEmpty(data.advancedId) ? targets.ToString() : $"{targets} @{data.advancedId}";
 
     private static void SetTargets(PlayerDetectorData data, string text)
     {

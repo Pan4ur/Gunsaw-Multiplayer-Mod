@@ -31,6 +31,8 @@ internal static class WorldCratePrefabIds
             vanillaIds.Add(vanillaNames[index], (byte)(index + 1));
     }
 
+    internal static IEnumerable<string> VanillaNames => vanillaNames;
+
     internal static bool IsVanilla(string name) => vanillaIds.ContainsKey(name);
 
     internal static byte GetId(string rawName)

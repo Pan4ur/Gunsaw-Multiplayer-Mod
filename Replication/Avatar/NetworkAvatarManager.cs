@@ -622,22 +622,12 @@ weapon != activeShotState.Weapon) return;
     private static float EffectivePlayerDamage(BodyScript body, float amount) =>
         LobbyHealthRule.ClampDamage(body, AdvancedLogicOwnerModifiers.IncomingDamage(body, amount));
 
-    private static uint PlayerSoundId(string value)
-    {
-        unchecked
-        {
-            var hash = 2166136261u;
-            foreach (var character in value) hash = (hash ^ char.ToLowerInvariant(character)) * 16777619u;
-            return hash;
-        }
-    }
-
     internal static uint PlayerActionSoundId(string name)
     {
         if (name == "Kick") return 0x40000001u;
         if (name == "Hit") return 0x40000002u;
         if (name == "boneCrunch") return 0x40000003u;
-        return PlayerSoundId(name) & 0x0fffffffu;
+        return NetworkWireId.FromResourceName(name);
     }
 
     internal static void LoadPlayerSoundClips()
@@ -645,7 +635,13 @@ weapon != activeShotState.Weapon) return;
         if (playerSoundClipsLoaded) return;
         playerSoundClipsLoaded = true;
         foreach (var clip in Resources.LoadAll<AudioClip>("Sounds"))
-            if (clip != null) playerSoundClips[PlayerSoundId(clip.name) & 0x0fffffffu] = clip;
+            if (clip != null) playerSoundClips[NetworkWireId.FromResourceName(clip.name)] = clip;
+    }
+
+    internal static AudioClip? FindResourceSoundClip(uint id)
+    {
+        LoadPlayerSoundClips();
+        return playerSoundClips.TryGetValue(id, out var clip) ? clip : null;
     }
 
     internal static readonly Dictionary<uint, AudioClip> playerSoundClips = new();

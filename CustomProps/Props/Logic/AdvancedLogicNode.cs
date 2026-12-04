@@ -13,8 +13,8 @@ internal enum AdvancedLogicKind
     DetectorEvent, DetectorState, GameProperty, IsValid, QueryPlayers, TeleportPlayer, ResetRoundVariables, QueryNpcs,
     PlayerAction, QueryInventory, PlayerEvent, RoundAction, RoundEvent, RoundState, Raycast, Overlap, PhysicsAction, NpcAction,
     EntityTemplate, EntityAction, CustomInput, Hud, HudEvent, Camera, Sound, Effect, GameAction,
-    AddonProperty, AddonAction, AddonQuery, AddonEvent, Interaction, BeforeEvent, EventControl, QueryEntities, PropAction, PlayerModel,
-    SetProperty, EntityEvent, VariableEvent, CollisionEvent, MapStarted, NpcEvent, QueryFilter,
+    AddonProperty, AddonAction, AddonQuery, AddonEvent, Interaction, BeforeEvent, EventControl, QueryEntities, PropAction,
+    SetProperty = 77, EntityEvent, VariableEvent, CollisionEvent, MapStarted, NpcEvent, QueryFilter,
     Select, Random, Vector, String, Color
 }
 
@@ -183,7 +183,7 @@ internal sealed class AdvancedLogicNode
     internal readonly AdvancedHudAudience HudAudience;
     internal readonly AdvancedLogicHudStyle HudStyle;
     internal readonly int PresentationId = -1;
-    internal readonly byte PresentationAsset;
+    internal readonly uint PresentationAssetId;
     internal readonly byte PresentationFlags;
     internal readonly AddonLogicOperation? Addon;
     internal readonly string? InteractionPrompt;
@@ -242,7 +242,7 @@ internal sealed class AdvancedLogicNode
             or AdvancedLogicKind.EntityAction or AdvancedLogicKind.Hud or AdvancedLogicKind.Camera or AdvancedLogicKind.Sound
             or AdvancedLogicKind.Effect or AdvancedLogicKind.GameAction or AdvancedLogicKind.AddonAction or AdvancedLogicKind.AddonQuery
             or AdvancedLogicKind.EventControl or AdvancedLogicKind.QueryEntities or AdvancedLogicKind.QueryFilter or AdvancedLogicKind.PropAction
-            or AdvancedLogicKind.PlayerModel or AdvancedLogicKind.SetProperty or AdvancedLogicKind.Random
+            or AdvancedLogicKind.SetProperty or AdvancedLogicKind.Random
             || IsCollection && !ReadsCollection
             ? CheckId(data.input) : -1;
         Result = kind is AdvancedLogicKind.Constant or AdvancedLogicKind.Variable or AdvancedLogicKind.GetVariable
@@ -433,18 +433,29 @@ internal sealed class AdvancedLogicNode
             if (PresentationId < 0) throw new InvalidOperationException("Sound and Effect require a nonnegative ID.");
             if (Operation is "PLAY" or "CREATE")
             {
-                var names = kind == AdvancedLogicKind.Sound ? AdvancedPresentationPacket.SoundNames : AdvancedPresentationPacket.EffectNames;
-                var asset = Array.FindIndex(names, name => string.Equals(name, data.presentationAsset?.Trim(), StringComparison.OrdinalIgnoreCase));
-                if (asset < 0) throw new InvalidOperationException("Choose a supported game resource: " + string.Join(", ", names));
-                PresentationAsset = (byte)(asset + 1);
-                PresentationFlags = kind == AdvancedLogicKind.Effect ? AdvancedPresentationPacket.Active : (byte)(data.soundMode?.Trim().ToUpperInvariant() switch
+                var assetName = data.presentationAsset?.Trim() ?? "";
+                PresentationAssetId = NetworkWireId.FromResourceName(assetName);
+                if (kind == AdvancedLogicKind.Sound)
                 {
-                    "2D" => AdvancedPresentationPacket.Active,
-                    "SPATIAL" => AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Spatial,
-                    "2DLOOP" => AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Loop,
-                    "SPATIALLOOP" => AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Spatial | AdvancedPresentationPacket.Loop,
-                    _ => throw new InvalidOperationException("Sound mode must be 2D, Spatial, 2DLoop or SpatialLoop.")
-                });
+                    var clip = NetworkAvatarManager.FindResourceSoundClip(PresentationAssetId);
+                    if (clip == null || !string.Equals(clip.name, assetName, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Choose a sound from the game resources.");
+                    PresentationFlags = (byte)(data.soundMode?.Trim().ToUpperInvariant() switch
+                    {
+                        "2D" => AdvancedPresentationPacket.Active,
+                        "SPATIAL" => AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Spatial,
+                        "2DLOOP" => AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Loop,
+                        "SPATIALLOOP" => AdvancedPresentationPacket.Active | AdvancedPresentationPacket.Spatial | AdvancedPresentationPacket.Loop,
+                        _ => throw new InvalidOperationException("Sound mode must be 2D, Spatial, 2DLoop or SpatialLoop.")
+                    });
+                }
+                else
+                {
+                    var prefab = AdvancedLogicEffectResources.Find(PresentationAssetId);
+                    if (prefab == null || !string.Equals(prefab.name, assetName, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Choose a particle effect from the game resources.");
+                    PresentationFlags = AdvancedPresentationPacket.Active;
+                }
             }
         }
         if (kind is AdvancedLogicKind.Hud or AdvancedLogicKind.HudEvent)

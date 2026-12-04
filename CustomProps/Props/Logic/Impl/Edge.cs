@@ -23,7 +23,7 @@ internal sealed class EdgeDetectorDefinition : CustomPropDefinition<EdgeDetector
     {
         Integer("Input", "Activation ID", value => value.input, (value, number) => value.input = number, -1),
         Integer("Output", "Activation ID", value => value.output, (value, number) => value.output = number, -1),
-        Integer("Mode", "0 rise / 1 fall / 2 both", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 2), 0)
+        IntegerChoice("Mode", "0 rise / 1 fall / 2 both", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 2), "Rising edge", "Falling edge", "Both edges")
     };
 
     public override void CreateRuntime(GameObject gameObject, EdgeDetectorData data) => gameObject.AddComponent<EdgeDetectorRuntime>().Configure(data);

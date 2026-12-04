@@ -6,8 +6,6 @@ internal sealed partial class AdvancedLogicPresentation
     private readonly Dictionary<(AdvancedPresentationKind Kind, int Id), uint> clientGenerations = new();
     private readonly Dictionary<(AdvancedPresentationKind Kind, int Id), ClientItem> clientItems = new();
     private readonly List<(AdvancedPresentationKind Kind, int Id)> finishedItems = new();
-    private readonly Dictionary<byte, AudioClip?> audioClips = new();
-    private readonly Dictionary<byte, GameObject?> effectPrefabs = new();
     private AdvancedPresentationPacket cameraState;
     private uint cameraRevision;
     private uint shakeRevision;
@@ -82,11 +80,6 @@ internal sealed partial class AdvancedLogicPresentation
         var key = (packet.Kind, packet.Id);
         if (clientVersions.TryGetValue(key, out var seen) ? packet.Revision <= seen : clientVersions.Count >= MaxIds) return;
         clientVersions[key] = packet.Revision;
-        if (packet.Kind == AdvancedPresentationKind.PlayerModel)
-        {
-            SetClientPlayerModel((ushort)packet.Id, packet.IsActive ? packet.Text : null);
-            return;
-        }
         if (!packet.IsActive)
         {
             RemoveClientItem(key);
@@ -108,11 +101,7 @@ internal sealed partial class AdvancedLogicPresentation
 
     private ClientItem? StartAudio(AdvancedPresentationPacket packet)
     {
-        if (!audioClips.TryGetValue(packet.Asset, out var clip))
-        {
-            clip = Resources.Load<AudioClip>("Sounds/" + AdvancedPresentationPacket.SoundNames[packet.Asset - 1]);
-            audioClips.Add(packet.Asset, clip);
-        }
+        var clip = NetworkAvatarManager.FindResourceSoundClip(packet.AssetId);
         if (clip == null) return null;
         var gameObject = new GameObject("Advanced Logic Sound", typeof(AudioSource));
         gameObject.transform.SetParent(root, false);
@@ -132,14 +121,7 @@ internal sealed partial class AdvancedLogicPresentation
 
     private ClientItem? StartEffect(AdvancedPresentationPacket packet)
     {
-        if (!effectPrefabs.TryGetValue(packet.Asset, out var prefab))
-        {
-            prefab = Resources.Load<GameObject>("Spawnables/" + AdvancedPresentationPacket.EffectNames[packet.Asset - 1]);
-            if (prefab != null && prefab.GetComponentsInChildren<Component>(true)
-                .Any(component => component is not (Transform or ParticleSystem or ParticleSystemRenderer)))
-                prefab = null;
-            effectPrefabs.Add(packet.Asset, prefab);
-        }
+        var prefab = AdvancedLogicEffectResources.Find(packet.AssetId);
         if (prefab == null) return null;
         var effect = UnityEngine.Object.Instantiate(prefab, packet.Position, Quaternion.identity, root);
         effect.name = "Advanced Logic Effect " + prefab.name;
@@ -261,8 +243,5 @@ internal sealed partial class AdvancedLogicPresentation
         clientItems.Clear();
         clientGenerations.Clear();
         clientVersions.Clear();
-        audioClips.Clear();
-        effectPrefabs.Clear();
-        ClearPlayerModels();
     }
 }

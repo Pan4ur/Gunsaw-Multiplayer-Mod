@@ -28,10 +28,17 @@ internal sealed class MapGameRuleDefinition : CustomPropDefinition<MapGameRuleDa
     public override UnityEngine.Sprite Icon => LogicPropIcon.Get("advanced-gamerule");
     public override CustomPropField[] Fields { get; } =
     [
-        Text("Rule", MapGameRules.RuleNames + ", RoundTime, GlobalGravity, WeaponPickupEnabled, FriendlyFire, DefaultScoring, DefaultWinConditions",
-            data => data.rule, (data, value) => data.rule = value),
+        RuleField(),
         Text("Value", "Rule value, or x,y for GlobalGravity", data => data.value, (data, value) => data.value = value)
     ];
+    private static CustomPropField RuleField()
+    {
+        const string choices = MapGameRules.RuleNames + ", RoundTime, GlobalGravity, WeaponPickupEnabled, FriendlyFire, DefaultScoring, DefaultWinConditions";
+        var field = Text("Rule", choices, data => data.rule, (data, value) => data.rule = value);
+        field.Choices = CustomPropField.NamedChoices(choices.Split(',').Select(choice => choice.Trim())).ToArray();
+        return field;
+    }
+
     public override void CreateRuntime(UnityEngine.GameObject gameObject, MapGameRuleData data) { }
 }
 
@@ -44,12 +51,19 @@ internal sealed class CustomGameModeDefinition : CustomPropDefinition<CustomGame
     public override UnityEngine.Sprite Icon => LogicPropIcon.Get("advanced-customgamemode");
     public override CustomPropField[] Fields { get; } =
     [
-        Text("Disable Auto Restart", "true or false", data => data.disableAutoRestart, (data, value) => data.disableAutoRestart = value),
-        Text("Disable Gun Game", "true or false", data => data.disableGunGame, (data, value) => data.disableGunGame = value),
-        Text("Disable Prop Hunt", "true or false", data => data.disablePropHunt, (data, value) => data.disablePropHunt = value),
-        Text("Disable Scoring", "true or false", data => data.disableDefaultScoring, (data, value) => data.disableDefaultScoring = value),
-        Text("Disable Win Conditions", "true or false", data => data.disableDefaultWinConditions, (data, value) => data.disableDefaultWinConditions = value)
+        Toggle("Disable Auto Restart", data => data.disableAutoRestart, (data, value) => data.disableAutoRestart = value),
+        Toggle("Disable Gun Game", data => data.disableGunGame, (data, value) => data.disableGunGame = value),
+        Toggle("Disable Prop Hunt", data => data.disablePropHunt, (data, value) => data.disablePropHunt = value),
+        Toggle("Disable Scoring", data => data.disableDefaultScoring, (data, value) => data.disableDefaultScoring = value),
+        Toggle("Disable Win Conditions", data => data.disableDefaultWinConditions, (data, value) => data.disableDefaultWinConditions = value)
     ];
+    private static CustomPropField Toggle(string label, Func<CustomGameModeData, string> read, Action<CustomGameModeData, string> write)
+    {
+        var field = Text(label, "true or false", read, write);
+        field.Choices = [("Off", "false"), ("On", "true")];
+        return field;
+    }
+
     public override void CreateRuntime(UnityEngine.GameObject gameObject, CustomGameModeData data) { }
 }
 

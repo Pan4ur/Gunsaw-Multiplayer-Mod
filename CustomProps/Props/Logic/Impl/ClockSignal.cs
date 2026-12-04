@@ -21,7 +21,7 @@ internal sealed class ClockSignalDefinition : CustomPropDefinition<ClockSignalDa
     {
         Integer("Output", "Activation ID", value => value.output, (value, number) => value.output = number, -1),
         Float("Period", "Seconds", value => value.period, (value, number) => value.period = number, 0.04f),
-        Integer("Initial HIGH", "0 or 1", value => value.initialHigh, (value, number) => value.initialHigh = number > 0 ? 1 : 0, 0)
+        IntegerChoice("Initial HIGH", "0 or 1", value => value.initialHigh, (value, number) => value.initialHigh = number > 0 ? 1 : 0, "Low", "High")
     };
 
     public override void CreateRuntime(GameObject gameObject, ClockSignalData data) => gameObject.AddComponent<ClockSignalRuntime>().Configure(data);

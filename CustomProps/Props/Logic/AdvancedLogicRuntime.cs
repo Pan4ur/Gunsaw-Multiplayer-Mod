@@ -992,7 +992,7 @@ internal sealed partial class AdvancedLogicRuntime
             if (node?.Kind is AdvancedLogicKind.CallFunction or AdvancedLogicKind.TeleportPlayer
                 or AdvancedLogicKind.PlayerAction or AdvancedLogicKind.RoundAction or AdvancedLogicKind.PhysicsAction or AdvancedLogicKind.NpcAction
                 or AdvancedLogicKind.EntityAction or AdvancedLogicKind.PropAction or AdvancedLogicKind.Hud
-                or AdvancedLogicKind.Camera or AdvancedLogicKind.PlayerModel or AdvancedLogicKind.SetProperty or AdvancedLogicKind.QueryFilter
+                or AdvancedLogicKind.Camera or AdvancedLogicKind.SetProperty or AdvancedLogicKind.QueryFilter
                 or AdvancedLogicKind.Sound or AdvancedLogicKind.Effect or AdvancedLogicKind.GameAction
                 or AdvancedLogicKind.AddonAction or AdvancedLogicKind.AddonQuery or AdvancedLogicKind.Random
                 && frame.Call == null && TryErrorOutput(context, node, error.Message))
@@ -1216,7 +1216,6 @@ internal sealed partial class AdvancedLogicRuntime
                     node.Arguments.Length == 0 ? default : Read(context, node.Arguments[1], 0));
                 break;
             case AdvancedLogicKind.Camera:
-            case AdvancedLogicKind.PlayerModel:
             case AdvancedLogicKind.Sound:
             case AdvancedLogicKind.Effect:
                 if (presentationActions >= 12) throw new InvalidOperationException("Presentation action budget reached.");

@@ -18,7 +18,7 @@ internal sealed class RestartLevelDefinition : CustomPropDefinition<RestartLevel
     public override CustomPropField[] Fields => fields ??= new[]
     {
         Integer("Activation ID", "Input signal ID", value => value.activationId, (value, number) => value.activationId = number, 0),
-        Integer("Mode", "0 = reset scores; 1 = keep scores", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 1), 0)
+        IntegerChoice("Mode", "0 = reset scores; 1 = keep scores", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 1), "Reset scores", "Keep scores")
     };
 
     public override void CreateRuntime(GameObject gameObject, RestartLevelData data) =>
