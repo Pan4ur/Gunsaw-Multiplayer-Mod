@@ -121,6 +121,8 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         new Harmony(PluginGuid).PatchAll();
         CustomWeaponsCompatibility.Initialize();
         avatarReplication = gameObject.AddComponent<LocalPlayerReplication>();
+        if (!headlessLobbyService.IsEnabled)
+            gameObject.AddComponent<PlayerEmotes>();
         gameObject.AddComponent<NetworkAvatarManager>();
         worldReplication = gameObject.AddComponent<WorldReplication>();
         gameObject.AddComponent<LevelEditorReplication>();

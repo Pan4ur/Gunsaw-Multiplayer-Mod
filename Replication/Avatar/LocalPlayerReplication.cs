@@ -1501,6 +1501,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     protected override void LateUpdate()
     {
         UpdateLocalVehicleLock();
+        PlayerEmotes.ApplyLocalPose();
         if (!MultiplayerSession.IsConnected || HeadlessLobbyService.IsHeadlessServer || Time.unscaledTime < nextSnapshot) return;
         var player = PlayerScript.player;
         if (player == null || player.bodyScript == null) return;

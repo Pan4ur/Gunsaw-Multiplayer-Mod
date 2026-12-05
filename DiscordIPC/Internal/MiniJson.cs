@@ -6,10 +6,11 @@ namespace DiscordIPC.Internal
 {
     internal static class MiniJson
     {
-        public static object Deserialize(string json, int maxDepth = int.MaxValue)
+        public static object Deserialize(string json, int maxDepth = int.MaxValue, bool strict = false)
         {
             if (json == null) return null;
-            using (Parser parser = new Parser(json, maxDepth)) return parser.ParseValue();
+            using var parser = new Parser(json, maxDepth, strict);
+            return parser.ParseDocument();
         }
 
         public static string Serialize(object obj)
@@ -23,11 +24,13 @@ namespace DiscordIPC.Internal
         {
             private readonly StringReader _reader;
             private readonly int _maxDepth;
+            private readonly bool _strict;
 
-            public Parser(string json, int maxDepth)
+            public Parser(string json, int maxDepth, bool strict)
             {
                 _reader = new StringReader(json);
                 _maxDepth = maxDepth;
+                _strict = strict;
             }
 
             public void Dispose()
@@ -35,12 +38,27 @@ namespace DiscordIPC.Internal
                 _reader.Dispose();
             }
 
-            public object ParseValue(int depth = 0)
+            public object ParseDocument()
+            {
+                var result = ParseValue(0);
+                if (_strict)
+                {
+                    EatWhitespace();
+                    if (_reader.Peek() != -1) throw new FormatException("Unexpected content after JSON.");
+                }
+                return result;
+            }
+
+            private object ParseValue(int depth)
             {
                 if (depth > _maxDepth) throw new FormatException("JSON is nested too deeply.");
                 EatWhitespace();
                 int c = _reader.Peek();
-                if (c == -1) return null;
+                if (c == -1)
+                {
+                    if (_strict) throw new FormatException("Unexpected end of JSON.");
+                    return null;
+                }
 
                 switch ((char)c)
                 {
@@ -74,12 +92,14 @@ namespace DiscordIPC.Internal
                     EatWhitespace();
                     if (_reader.Read() != ':') throw new FormatException("Expected ':' in JSON object.");
                     object value = ParseValue(depth + 1);
+                    if (_strict && table.ContainsKey(key)) throw new FormatException("Duplicate JSON field: " + key);
                     table[key] = value;
 
                     EatWhitespace();
                     c = _reader.Read();
                     if (c == '}') return table;
                     if (c != ',') throw new FormatException("Expected ',' in JSON object.");
+                    RejectTrailingComma('}');
                 }
             }
 
@@ -104,7 +124,15 @@ namespace DiscordIPC.Internal
                     c = _reader.Read();
                     if (c == ']') return array;
                     if (c != ',') throw new FormatException("Expected ',' in JSON array.");
+                    RejectTrailingComma(']');
                 }
+            }
+
+            private void RejectTrailingComma(char closing)
+            {
+                if (!_strict) return;
+                EatWhitespace();
+                if (_reader.Peek() == closing) throw new FormatException("Trailing comma in JSON.");
             }
 
             private string ParseString()
@@ -161,11 +189,39 @@ namespace DiscordIPC.Internal
 
                 string text = number.ToString();
                 if (text.Length == 0) throw new FormatException("Invalid JSON value.");
+                if (_strict) ValidateNumber(text);
                 long integer;
                 if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out integer)) return integer;
                 double real;
                 if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out real)) return real;
                 throw new FormatException("Invalid JSON number: " + text);
+            }
+
+            private static void ValidateNumber(string text)
+            {
+                int index = text[0] == '-' ? 1 : 0;
+                if (index >= text.Length) throw new FormatException("Invalid JSON number.");
+                if (text[index] == '0') index++;
+                else
+                {
+                    if (text[index] < '1' || text[index] > '9') throw new FormatException("Invalid JSON number.");
+                    while (index < text.Length && text[index] >= '0' && text[index] <= '9') index++;
+                }
+                if (index < text.Length && text[index] == '.')
+                {
+                    int start = ++index;
+                    while (index < text.Length && text[index] >= '0' && text[index] <= '9') index++;
+                    if (index == start) throw new FormatException("Invalid JSON fraction.");
+                }
+                if (index < text.Length && (text[index] == 'e' || text[index] == 'E'))
+                {
+                    index++;
+                    if (index < text.Length && (text[index] == '+' || text[index] == '-')) index++;
+                    int start = index;
+                    while (index < text.Length && text[index] >= '0' && text[index] <= '9') index++;
+                    if (index == start) throw new FormatException("Invalid JSON exponent.");
+                }
+                if (index != text.Length) throw new FormatException("Invalid JSON number.");
             }
 
             private object ParseLiteral(string literal, object value)

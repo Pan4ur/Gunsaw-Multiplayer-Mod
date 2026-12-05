@@ -12,7 +12,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
     private GameObject root, hostPanel, playersPanel, chatPanel, finalLeaderboardPanel;
     private TMP_Text template, playersText, chatText, chatHint, commandHints, statsText, spectatorText, spectatorHint, respawnText, activationText, finalLeaderboardHeader;
     private TMP_InputField input;
-    private TMP_FontAsset unicodeChatFont;
+    private static TMP_FontAsset liberationSansFallback;
     private TMP_FontAsset chatFont;
     private ScrollRect chatScroll;
     private RectTransform chatContent;
@@ -176,8 +176,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
             fallback.hideFlags = HideFlags.HideAndDontSave;
         }
         if (template == null) return;
-        unicodeChatFont = CreateUnicodeChatFont();
-        chatFont = CreateChatFontWithFallback(template.font, unicodeChatFont);
+        chatFont = WithLiberationSansFallback(template.font);
         if (UnityEngine.EventSystems.EventSystem.current == null)
         {
             var eventSystem = new GameObject("MultiplayerChatEventSystem",
@@ -1004,7 +1003,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         return text;
     }
 
-    private static TMP_FontAsset CreateUnicodeChatFont()
+    private static TMP_FontAsset CreateLiberationSansFallback()
     {
         Font source = null;
         foreach (var candidate in Resources.FindObjectsOfTypeAll<Font>())
@@ -1021,10 +1020,10 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         try
         {
             var asset = TMP_FontAsset.CreateFontAsset(source);
-            var characters = new char[0x052F - 0x0400 + 1];
+            var cyrillicCharacters = new char[0x052F - 0x0400 + 1];
             for (var codePoint = 0x0400; codePoint <= 0x052F; codePoint++)
-                characters[codePoint - 0x0400] = (char)codePoint;
-            asset.TryAddCharacters(new string(characters));
+                cyrillicCharacters[codePoint - 0x0400] = (char)codePoint;
+            asset.TryAddCharacters(new string(cyrillicCharacters));
             return asset;
         }
         catch
@@ -1033,14 +1032,16 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         }
     }
 
-    private static TMP_FontAsset CreateChatFontWithFallback(TMP_FontAsset primary, TMP_FontAsset unicodeFallback)
+    internal static TMP_FontAsset WithLiberationSansFallback(TMP_FontAsset primary)
     {
-        if (primary == null || unicodeFallback == null) return primary;
+        if (primary == null) return primary;
+        if (liberationSansFallback == null) liberationSansFallback = CreateLiberationSansFallback();
+        if (liberationSansFallback == null || primary.fallbackFontAssetTable?.Contains(liberationSansFallback) == true) return primary;
         var font = Instantiate(primary);
         var fallbacks = primary.fallbackFontAssetTable == null
             ? new List<TMP_FontAsset>()
             : new List<TMP_FontAsset>(primary.fallbackFontAssetTable);
-        if (!fallbacks.Contains(unicodeFallback)) fallbacks.Add(unicodeFallback);
+        fallbacks.Add(liberationSansFallback);
         font.fallbackFontAssetTable = fallbacks;
         return font;
     }

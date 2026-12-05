@@ -13,6 +13,9 @@ using UnityEngine.UI;
  */
 internal sealed class GraffitiSystem : MonoBehaviour
 {
+    internal const float InterfaceReferenceWidth = 1920f;
+    internal const int PickerTitleFontSize = 20;
+    internal static readonly Color PickerBackgroundColor = new(0.04f, 0.04f, 0.04f, 0.96f);
     private const int MaxImageDimension = 1280;
     private const int NetworkImageHeaderBytes = 8;
     internal const int MaxImageBytes = NetworkImageHeaderBytes + MaxImageDimension * MaxImageDimension * 2;
@@ -765,9 +768,9 @@ internal sealed class GraffitiSystem : MonoBehaviour
         interfaceCanvas.sortingOrder = 700;
         var scaler = root.GetComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
+        scaler.referenceResolution = new Vector2(InterfaceReferenceWidth, 1080f);
         pickerRoot = Panel(root.transform, Vector2.zero, new Vector2(900f, 760f));
-        Text(pickerRoot.transform, "GRAFFITI", new Vector2(0f, 340f), new Vector2(820f, 36f), 20).alignment = TextAlignmentOptions.Center;
+        Text(pickerRoot.transform, "GRAFFITI", new Vector2(0f, 340f), new Vector2(820f, 36f), PickerTitleFontSize).alignment = TextAlignmentOptions.Center;
         var viewport = new GameObject("Viewport", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Mask));
         viewport.transform.SetParent(pickerRoot.transform, false);
         Rect((RectTransform)viewport.transform, new Vector2(0f, -25f), new Vector2(850f, 650f));
@@ -906,7 +909,7 @@ internal sealed class GraffitiSystem : MonoBehaviour
         var go = new GameObject("Panel", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
         go.transform.SetParent(parent, false);
         Rect((RectTransform) go.transform, position, size);
-        go.GetComponent<Image>().color = new Color(0.04f, 0.04f, 0.04f, 0.96f);
+        go.GetComponent<Image>().color = PickerBackgroundColor;
         return go;
     }
 

@@ -8,34 +8,32 @@ internal static class GraffitiControlBinderPatch
     // TODO proper bind system
     private static void Postfix(ControlBinder __instance)
     {
-        var key = Controls.newControls[Controls.GRAFFITI];
-        if (__instance.texts.ContainsKey(key) || !__instance.texts.TryGetValue("Unarmed", out var unarmedField)) return;
-        var field = UnityEngine.Object.Instantiate(unarmedField.gameObject).transform;
-        field.SetParent(unarmedField.transform);
-        field.localScale = Vector3.one;
-        field.localPosition = Vector3.down * 43f;
-        field.name = key;
-        __instance.texts.Add(key, field.GetComponent<TextMeshProUGUI>());
-        var headlampKey = Controls.newControls[Controls.TOGGLE_HEADLAMP];
-        var headlampField = UnityEngine.Object.Instantiate(field.gameObject).transform;
-        headlampField.SetParent(field.parent);
-        headlampField.localScale = Vector3.one;
-        headlampField.localPosition = field.localPosition + Vector3.down * 43f;
-        headlampField.name = headlampKey;
-        __instance.texts.Add(headlampKey, headlampField.GetComponent<TextMeshProUGUI>());
+        if (__instance.texts.ContainsKey(Controls.newControls[Controls.GRAFFITI]) ||
+            !__instance.texts.TryGetValue("Unarmed", out var unarmedField)) return;
+        var bindings = new[] { Controls.GRAFFITI, Controls.EMOTES, Controls.TOGGLE_HEADLAMP };
+        var fieldTemplate = unarmedField.gameObject;
+        for (var row = 0; row < bindings.Length; row++)
+        {
+            var key = Controls.newControls[bindings[row]];
+            var field = UnityEngine.Object.Instantiate(fieldTemplate).transform;
+            field.SetParent(unarmedField.transform);
+            field.localScale = Vector3.one;
+            field.localPosition = Vector3.down * 43f * (row + 1);
+            field.name = key;
+            __instance.texts.Add(key, field.GetComponent<TextMeshProUGUI>());
+            fieldTemplate = field.gameObject;
+        }
         foreach (var label in Resources.FindObjectsOfTypeAll<TextMeshProUGUI>())
         {
             if (label == null || label.text != "Unarmed" || label.gameObject.name == "Unarmed") continue;
-            var copy = UnityEngine.Object.Instantiate(label.gameObject).transform;
-            copy.SetParent(label.transform.parent);
-            copy.localScale = Vector3.one;
-            copy.localPosition = label.transform.localPosition + Vector3.down * 43f;
-            copy.GetComponent<TextMeshProUGUI>().text = key;
-            var headlampLabel = UnityEngine.Object.Instantiate(copy.gameObject).transform;
-            headlampLabel.SetParent(copy.parent);
-            headlampLabel.localScale = Vector3.one;
-            headlampLabel.localPosition = copy.localPosition + Vector3.down * 43f;
-            headlampLabel.GetComponent<TextMeshProUGUI>().text = headlampKey;
+            for (var row = 0; row < bindings.Length; row++)
+            {
+                var copy = UnityEngine.Object.Instantiate(label.gameObject).transform;
+                copy.SetParent(label.transform.parent);
+                copy.localScale = Vector3.one;
+                copy.localPosition = label.transform.localPosition + Vector3.down * 43f * (row + 1);
+                copy.GetComponent<TextMeshProUGUI>().text = Controls.newControls[bindings[row]];
+            }
             break;
         }
         foreach (var gameObject in Resources.FindObjectsOfTypeAll<GameObject>())
@@ -74,6 +72,6 @@ internal sealed class ResetButtonOffset : MonoBehaviour
             basePosition = rect.anchoredPosition;
             positioned = true;
         }
-        rect.anchoredPosition = basePosition + Vector2.down * 100f;
+        rect.anchoredPosition = basePosition + Vector2.down * 143f;
     }
 }
