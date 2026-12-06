@@ -206,7 +206,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         {
             if (definition is AdvancedLogicDefinition)
             {
-                var advanced = ParseAdvancedConfiguration(payload.data);
+                var advanced = AdvancedLogicDefinition.ParseConfiguration(payload.data);
                 unsupported = advanced == null;
                 if (!unsupported) data = advanced!;
             }
@@ -226,19 +226,6 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
             Rotation = part.rot,
             Size = CustomPropInstance.NormalizeSize(part.size)
         };
-    }
-
-    private static AdvancedLogicData? ParseAdvancedConfiguration(string json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        try
-        {
-            var data = JsonUtility.FromJson<AdvancedLogicData>(json);
-            if (data == null || data.version is < 0 or > AdvancedLogicData.CurrentVersion) return null;
-            data.version = AdvancedLogicData.CurrentVersion;
-            return data;
-        }
-        catch (ArgumentException) { return null; }
     }
 
     private static string RemoveCustomParts(string json)

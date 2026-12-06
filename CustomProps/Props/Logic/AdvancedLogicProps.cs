@@ -359,6 +359,26 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
             AdvancedLogicKind.CustomInput => "F7", AdvancedLogicKind.Interaction => "", _ => "1" }
     };
 
+    protected override string Serialize(AdvancedLogicData data) => AdvancedLogicSerialization.Write(Kind, data);
+
+    protected override AdvancedLogicData Deserialize(string json) => ParseConfiguration(json) ?? CreateDefault();
+
+    internal static AdvancedLogicData? ParseConfiguration(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.TrimStart()[0] != '{') return null;
+        try
+        {
+            var data = new AdvancedLogicData();
+            JsonUtility.FromJsonOverwrite(json, data);
+            if (data.version is < 0 or > AdvancedLogicData.CurrentVersion) return null;
+            data.version = AdvancedLogicData.CurrentVersion;
+            if (data.cameraDuration == "") data.cameraDuration = null;
+            if (data.cameraCurve == "") data.cameraCurve = null;
+            return data;
+        }
+        catch (ArgumentException) { return null; }
+    }
+
     public override void CreateRuntime(GameObject gameObject, AdvancedLogicData data)
     {
         if (Kind == AdvancedLogicKind.Interaction)

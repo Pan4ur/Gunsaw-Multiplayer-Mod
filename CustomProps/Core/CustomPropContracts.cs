@@ -115,18 +115,19 @@ public abstract class CustomPropDefinition<TData> : ICustomPropDefinition
         return CreateDefault();
     }
 
-    string ICustomPropDefinition.SerializeData(object data)
-    {
-        return JsonUtility.ToJson((TData)data);
-    }
+    string ICustomPropDefinition.SerializeData(object data) => Serialize((TData)data);
 
-    object ICustomPropDefinition.DeserializeData(string json)
+    protected virtual string Serialize(TData data) => JsonUtility.ToJson(data);
+
+    object ICustomPropDefinition.DeserializeData(string json) => Deserialize(json)!;
+
+    protected virtual TData Deserialize(string json)
     {
         if (string.IsNullOrEmpty(json)) return CreateDefault();
         try
         {
             var result = JsonUtility.FromJson<TData>(json);
-            return result == null ? (object)CreateDefault() : result;
+            return result == null ? CreateDefault() : result;
         }
         catch
         {
