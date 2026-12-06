@@ -1137,7 +1137,7 @@ internal sealed class NpcReplication : MonoBehaviour
         var retryKey = state.RootName + "\n" + state.SpeciesName;
         float retryAt;
         if (prefabRetryAt.TryGetValue(retryKey, out retryAt) && Time.unscaledTime < retryAt) return null;
-        var prefab = FindNpcPrefab(state);
+        var prefab = FindNpcPrefab(state, out var prefabPath);
         if (prefab == null)
         {
             prefabRetryAt[retryKey] = Time.unscaledTime + 2f;
@@ -1151,7 +1151,7 @@ internal sealed class NpcReplication : MonoBehaviour
             Destroy(root);
             return null;
         }
-        var created = CreateProxy(state.Id, body, root, true);
+        var created = CreateProxy(state.Id, body, root, true, prefabPath);
         clientNpcs[state.Id] = created;
         clientBodies[body] = created;
         return created;
@@ -1180,12 +1180,28 @@ internal sealed class NpcReplication : MonoBehaviour
             !string.IsNullOrEmpty(state.CharacterName);
     }
 
-    private static GameObject FindNpcPrefab(NpcState state)
+    private static GameObject? FindNpcPrefab(NpcState state, out string? prefabPath)
     {
-        var direct = Resources.Load<GameObject>("Enemies/" + state.RootName) ??
-            Resources.Load<GameObject>(state.RootName) ??
-            Resources.Load<GameObject>("Spawnables/" + state.RootName);
-        if (direct != null && FindMatchingBody(direct, state) != null) return direct;
+        prefabPath = null;
+        var path = "Enemies/" + state.RootName;
+        var direct = Resources.Load<GameObject>(path);
+        if (direct == null)
+        {
+            path = state.RootName;
+            direct = Resources.Load<GameObject>(path);
+        }
+        if (direct == null)
+        {
+            path = "Spawnables/" + state.RootName;
+            direct = Resources.Load<GameObject>(path);
+        }
+        if (direct != null && FindMatchingBody(direct, state) is { } sourceBody)
+        {
+            if (NetworkAvatarManager.knownCharacterPrefabs.Contains(path) &&
+                CleanCloneName(direct.name) == state.RootName && direct.GetComponentInChildren<BodyScript>(true) == sourceBody)
+                prefabPath = path;
+            return direct;
+        }
 
         foreach (var candidate in Resources.FindObjectsOfTypeAll<GameObject>())
         {
@@ -1196,7 +1212,7 @@ internal sealed class NpcReplication : MonoBehaviour
         return null;
     }
 
-    private static BodyScript FindMatchingBody(GameObject root, NpcState state)
+    private static BodyScript? FindMatchingBody(GameObject root, NpcState state)
     {
         foreach (var body in root.GetComponentsInChildren<BodyScript>(true))
         {
@@ -1206,7 +1222,7 @@ internal sealed class NpcReplication : MonoBehaviour
         return null;
     }
 
-    private NpcProxy CreateProxy(string id, BodyScript body, GameObject root, bool networkCreated)
+    private NpcProxy CreateProxy(string id, BodyScript body, GameObject root, bool networkCreated, string? prefabPath = null)
     {
         if (body != null && (body.limbs == null || body.limbs.Count == 0))
         {
@@ -1216,7 +1232,7 @@ internal sealed class NpcReplication : MonoBehaviour
                 GunsawMultiplayerPlugin.LogInfo("Could not wake NPC proxy " + id + ": " + e.GetType().Name + ": " + e.Message);
             }
         }
-        SawTuner.Apply(body);
+        SawTuner.Apply(body, prefabPath);
         InitializeSeasonalHats(root);
         ClearWeaponBackShows(body);
         var proxy = new NpcProxy

@@ -28,6 +28,7 @@ public sealed class CustomPropField
     public Action<object, string> Write;
     internal string? ExpectedType;
     internal bool IsValueInput;
+    internal (string Name, Func<object, object?> Read)? DataBinding;
     internal (string Name, string Value)[]? Choices;
     internal Func<object, IEnumerable<(string Name, string Value)>>? ChoiceSource;
     internal bool HasChoices => Choices != null || ChoiceSource != null;
