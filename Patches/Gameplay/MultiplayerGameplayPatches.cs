@@ -599,6 +599,22 @@ internal static class MultiplayerLimbAnimationPatch
 [HarmonyPatch(typeof(ScreenFXManager), "Update")]
 internal static class MultiplayerScreenTimePatch
 {
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var original = AccessTools.Field(typeof(GameManager), nameof(GameManager.paused));
+        var replacement = AccessTools.Method(typeof(MultiplayerTimeControl), nameof(MultiplayerTimeControl.ShouldPauseSimulation));
+
+        foreach (var i in instructions)
+        {
+            if (i.LoadsField(original))
+            {
+                i.opcode = OpCodes.Call;
+                i.operand = replacement;
+            }
+            yield return i;
+        }
+    }
+
     private static void Prefix(ScreenFXManager __instance)
     {
         MultiplayerTimeControl.SuppressTimeSlowdown(__instance);
@@ -717,9 +733,15 @@ internal static class MultiplayerTimeControl
     {
         if (!MultiplayerSession.IsInLobby || Application.isFocused) return;
         var manager = GameManager.main;
-        if (manager != null) manager.paused = false;
+        if (manager != null && !IsPauseMenuOpen(manager)) manager.paused = false;
         Time.timeScale = 1f;
     }
+
+    internal static bool ShouldPauseSimulation(GameManager manager) =>
+        manager != null && manager.paused && (!IsPauseMenuOpen(manager) || !MultiplayerSession.IsInLobby);
+
+    private static bool IsPauseMenuOpen(GameManager manager) =>
+        manager.pauseMenu != null && manager.pauseMenu.activeSelf;
 
     private static bool DisablePlayerSlowmo(PlayerScript player)
     {
@@ -743,9 +765,7 @@ internal static class MultiplayerTimeControl
 
     private static void ForceNormalTime()
     {
-        var manager = GameManager.main;
-        var paused = manager != null && manager.paused;
-        if (!paused) Time.timeScale = 1f;
+        if (!ShouldPauseSimulation(GameManager.main)) Time.timeScale = 1f;
     }
 }
 
