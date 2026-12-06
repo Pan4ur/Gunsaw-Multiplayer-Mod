@@ -400,7 +400,11 @@ internal static class LoadDistanceSystem
             bool original;
             if (!savedSimulationStates.TryGetValue(body, out original)) return;
             body.simulated = original;
-            if (original) body.WakeUp();
+            if (original)
+            {
+                body.WakeUp();
+                NetworkAvatarManager.IgnoreRemoteVehicleCollisions(body);
+            }
             savedSimulationStates.Remove(body);
             return;
         }
@@ -417,7 +421,9 @@ internal static class LoadDistanceSystem
             savedSimulationStates[body] = enabled;
             return;
         }
+        if (body.simulated == enabled) return;
         body.simulated = enabled;
+        if (enabled) NetworkAvatarManager.IgnoreRemoteVehicleCollisions(body);
     }
 
     private static void RestoreSimulation()

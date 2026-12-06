@@ -18,6 +18,14 @@ internal enum InteractionType : byte
     WeaponPickupDecision = 17
 }
 
+internal readonly struct VehicleCollisionContact(float pointX, float pointY, float impulseX, float impulseY)
+{
+    internal readonly float PointX = pointX;
+    internal readonly float PointY = pointY;
+    internal readonly float ImpulseX = impulseX;
+    internal readonly float ImpulseY = impulseY;
+}
+
 internal readonly struct WorldInteractionPacket : IGamePacket
 {
     internal readonly InteractionType InteractionType;
@@ -34,10 +42,12 @@ internal readonly struct WorldInteractionPacket : IGamePacket
     internal readonly bool Collision;
     internal readonly int? SceneEpoch;
     internal readonly int PickupRequestId;
+    internal readonly VehicleCollisionContact? VehicleContact;
 
     public WorldInteractionPacket(InteractionType type, ulong targetId, int weaponSlot = 0, ulong previousWeaponId = 0, int previousAmmo = 0,
         bool clientOwnsWeapon = false, float positionX = 0f, float positionY = 0f, float positionZ = 0f, float damage = 0f,
-        bool manual = false, bool collision = false, int? sceneEpoch = null, int pickupRequestId = 0)
+        bool manual = false, bool collision = false, int? sceneEpoch = null, int pickupRequestId = 0,
+        VehicleCollisionContact? vehicleContact = null)
     {
         InteractionType = type;
         TargetId = targetId;
@@ -53,6 +63,7 @@ internal readonly struct WorldInteractionPacket : IGamePacket
         Collision = collision;
         SceneEpoch = sceneEpoch;
         PickupRequestId = pickupRequestId;
+        VehicleContact = vehicleContact;
     }
 
     public PacketType Type => PacketType.WorldInteraction;
@@ -92,6 +103,13 @@ internal readonly struct WorldInteractionPacket : IGamePacket
             case InteractionType.VehicleDamage:
                 writer.WriteSingle(Damage);
                 writer.WriteBoolean(Collision);
+                if (Collision && VehicleContact is { } contact)
+                {
+                    writer.WriteSingle(contact.PointX);
+                    writer.WriteSingle(contact.PointY);
+                    writer.WriteSingle(contact.ImpulseX);
+                    writer.WriteSingle(contact.ImpulseY);
+                }
                 return;
             case InteractionType.DroneDamage:
                 writer.WriteSingle(Damage);
@@ -149,7 +167,17 @@ internal readonly struct WorldInteractionPacket : IGamePacket
             case InteractionType.ButtonActivate: return new WorldInteractionPacket(InteractionType.ButtonActivate, targetId);
             case InteractionType.DoorActivate: return new WorldInteractionPacket(InteractionType.DoorActivate, targetId);
             case InteractionType.ZoneActivate: return new WorldInteractionPacket(InteractionType.ZoneActivate,targetId, manual: reader.ReadBoolean());
-            case InteractionType.VehicleDamage: return new WorldInteractionPacket(InteractionType.VehicleDamage, targetId, damage: reader.ReadSingle(), collision: reader.ReadBoolean());
+            case InteractionType.VehicleDamage:
+                var damage = reader.ReadSingle();
+                var collision = reader.ReadBoolean();
+                VehicleCollisionContact? contact = null;
+                if (reader.Remaining != 0)
+                {
+                    if (!collision || reader.Remaining != 4 * sizeof(float))
+                        throw new InvalidDataException("Invalid vehicle collision contact length.");
+                    contact = new VehicleCollisionContact(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                }
+                return new WorldInteractionPacket(operation, targetId, damage: damage, collision: collision, vehicleContact: contact);
             case InteractionType.DroneDamage: return new WorldInteractionPacket(InteractionType.DroneDamage, targetId, damage: reader.ReadSingle());
             case InteractionType.LampBreak: return new WorldInteractionPacket(InteractionType.LampBreak, targetId, positionX: reader.ReadSingle(), positionY: reader.ReadSingle());
             case InteractionType.WorldHistoryRequest: return new WorldInteractionPacket(operation, targetId);

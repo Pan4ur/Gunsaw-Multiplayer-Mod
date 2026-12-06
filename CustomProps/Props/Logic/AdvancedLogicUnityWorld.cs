@@ -366,7 +366,11 @@ internal sealed partial class AdvancedLogicUnityWorld : IAdvancedLogicWorld
         }
         if (property is "TEAM" or "NAME" && target.Player is AdvancedLogicPlayerRef player && IsValidPlayer(player))
         {
-            if (property == "NAME") return new AdvancedLogicValue(MultiplayerSession.PlayerName(player.Peer) ?? "");
+            if (property == "NAME")
+            {
+                var name = !MultiplayerSession.IsActive && player.Peer == MultiplayerSession.LocalPeerId ? GunsawMultiplayerPlugin.Instance?.playerName : null;
+                return new AdvancedLogicValue(string.IsNullOrWhiteSpace(name) ? MultiplayerSession.PlayerName(player.Peer) ?? "" : name!.Trim());
+            }
             if (TeamSystem.Enabled) return new AdvancedLogicValue(TeamSystem.Name(player.Peer));
         }
         if (property is "KILLS" or "DEATHS" or "HEADSHOTS" or "ISCARRIED" or "CARRIER"

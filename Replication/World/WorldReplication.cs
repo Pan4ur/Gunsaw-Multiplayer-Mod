@@ -1119,10 +1119,11 @@ public class WorldReplication : MonoBehaviour
         buttonActivations[id] = count + 1;
     }
 
-    internal void QueueVehicleDamage(VehiclePart part, float amount, bool collision)
+    internal void QueueVehicleDamage(VehiclePart part, float amount, bool collision, VehicleCollisionContact? contact = null)
     {
         if (!MultiplayerSession.IsConnected || MultiplayerSession.IsHost || part == null || part.rb == null || amount <= 0f) return;
-        MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.VehicleDamage,WireId(Id(part.rb)), damage: Mathf.Min(100f, amount), collision: collision), 1);
+        MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.VehicleDamage, WireId(Id(part.rb)),
+            damage: Mathf.Min(100f, amount), collision: collision, vehicleContact: contact), MultiplayerSession.HostPeerId);
     }
 
     private WorldInputPacket SerializePushes()
@@ -1254,7 +1255,7 @@ public class WorldReplication : MonoBehaviour
                 return;
 
             case InteractionType.VehicleDamage:
-                ApplyVehicleDamage(id, peerId, packet.Damage, packet.Collision);
+                ApplyVehicleDamage(id, peerId, packet.Damage, packet.Collision, packet.VehicleContact);
                 return;
 
             case InteractionType.DroneDamage:
@@ -1411,18 +1412,62 @@ public class WorldReplication : MonoBehaviour
         else MultiplayerSession.Send(packet, 1);
     }
 
-    private void ApplyVehicleDamage(string id, ushort peerId, float amount, bool collision)
+    private void ApplyVehicleDamage(string id, ushort peerId, float amount, bool collision, VehicleCollisionContact? contact)
     {
         Rigidbody2D body;
         var remoteBody = NetworkAvatarManager.RemoteBodyForPeer(peerId);
         if (remoteBody == null || !remoteBody.isAlive || !bodies.bodies.TryGetValue(id, out body) || body == null)
             return;
         var part = body.GetComponent<VehiclePart>();
-        if (part == null || (remoteBody.transform.position - part.transform.position).sqrMagnitude > 36f)
+        if (part == null || part.vehicle == null || !(amount > 0f) || float.IsInfinity(amount) ||
+            (remoteBody.transform.position - part.transform.position).sqrMagnitude > 36f)
             return;
-        amount = Mathf.Clamp(amount, 0f, 100f);
-        if (collision) return;
+        amount = Mathf.Min(amount, 100f);
+        if (collision)
+        {
+            if (part.isWheel || part.dmgcooldown > 0f || amount <= 6f) return;
+
+            part.dmgcooldown = 0.3f;
+            var collisionDamage = amount * part.vehicle.impactDamageMult;
+            part.health -= collisionDamage;
+            if (contact is { } vehicleContact)
+                ApplyVehicleCollisionImpulse(part, remoteBody, vehicleContact, amount, part.health - collisionDamage <= 0f);
+            part.Damage(collisionDamage);
+            Sound.Play(part.vehicle.crashSound, part.transform.position, false, true, null, amount * 0.04f);
+            if (amount > 28f) NetworkAvatarManager.EjectRemoteVehicleOccupants(part.vehicle);
+            return;
+        }
         part.Damage(amount);
+    }
+
+    private static void ApplyVehicleCollisionImpulse(VehiclePart part, BodyScript player, VehicleCollisionContact contact, float impact, bool breaksPart)
+    {
+        var body = part.rb;
+        var chassis = part.vehicle.mainPart?.rb;
+        var collider = part.GetComponent<Collider2D>();
+        if (body == null || chassis == null || player.rb == null || collider == null || !collider.isActiveAndEnabled ||
+            !body.simulated || body.bodyType != RigidbodyType2D.Dynamic || WorldBodyReplication.IsDetachedVehiclePart(body) ||
+            !NetworkAvatarUtilities.IsFinite(contact.PointX) || !NetworkAvatarUtilities.IsFinite(contact.PointY) ||
+            !NetworkAvatarUtilities.IsFinite(contact.ImpulseX) || !NetworkAvatarUtilities.IsFinite(contact.ImpulseY)) return;
+
+        var rotation = Quaternion.Euler(0f, 0f, body.rotation);
+        var point = body.position + (Vector2)(rotation * new Vector2(contact.PointX, contact.PointY));
+        var contactTolerance = 2f * Physics2D.defaultContactOffset;
+        if (!((collider.ClosestPoint(point) - point).sqrMagnitude <= contactTolerance * contactTolerance)) return;
+
+        var target = breaksPart ? chassis : body;
+        if (!target.simulated || target.bodyType != RigidbodyType2D.Dynamic) return;
+
+        var localImpulse = new Vector2(contact.ImpulseX, contact.ImpulseY);
+        var direction = (Vector2)(rotation * localImpulse.normalized);
+        var lever = point - target.worldCenterOfMass;
+        var momentArm = lever.x * direction.y - lever.y * direction.x;
+        var inverseContactMass = 1f / player.rb.mass + 1f / body.mass;
+        if (!target.freezeRotation && target.inertia > 0f)
+            inverseContactMass += momentArm * momentArm / target.inertia;
+
+        var maxImpulse = Mathf.Min(impact, 28f) / inverseContactMass;
+        target.AddForceAtPosition(rotation * Vector2.ClampMagnitude(localImpulse, maxImpulse), point, ForceMode2D.Impulse);
     }
 
     internal static void RegisterRuntimeWorldFire(FireScript fire)

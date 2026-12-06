@@ -134,7 +134,7 @@ internal static class KartPassengers
         driver.transform.position = SeatPosition(vehicle, driver);
     }
 
-    internal static void UpdateVehicleCollisions(BodyScript body, VehicleBase vehicle)
+    internal static void UpdateVehicleCollisions(BodyScript body, VehicleBase? vehicle)
     {
         if (body == null) return;
         if (collisionVehicles.TryGetValue(body, out var previous) && previous == vehicle)

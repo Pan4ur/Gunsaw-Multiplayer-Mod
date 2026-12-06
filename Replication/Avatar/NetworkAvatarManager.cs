@@ -1210,29 +1210,43 @@ weapon != activeShotState.Weapon) return;
     
     internal static void UpdateRemotePlayerPropCollisions(Rigidbody2D prop, NetworkAvatarReplication? onlyReplica = null)
     {
-        if (prop == null) return;
+        if (prop == null || replicas.Count == 0) return;
         var ignore = IsHost || WorldReplication.Instance == null || !WorldReplication.Instance.bodies.locallyControlledUntil.ContainsKey(prop);
-        var propColliders = prop.GetComponentsInChildren<Collider2D>(true);
-        if (propColliders == null || propColliders.Length == 0) return;
+        SetRemoteWorldBodyCollisions(prop.GetComponentsInChildren<Collider2D>(true), ignore, onlyReplica);
+    }
+
+    internal static void IgnoreRemoteVehicleCollisions(Rigidbody2D body, NetworkAvatarReplication? onlyReplica = null)
+    {
+        if (IsHost && IsConnected && replicas.Count != 0 && body != null && body.GetComponent<VehiclePart>() != null)
+            SetRemoteWorldBodyCollisions(body.GetComponents<Collider2D>(), true, onlyReplica);
+    }
+
+    private static void SetRemoteWorldBodyCollisions(Collider2D[] colliders, bool ignore, NetworkAvatarReplication? onlyReplica)
+    {
+        if (colliders.Length == 0) return;
         foreach (var replica in NetworkAvatarManager.replicas.Values)
         {
             if (replica == null || !ReferenceEquals(onlyReplica, null) && !ReferenceEquals(replica, onlyReplica)) continue;
             foreach (var remoteCollider in replica.remoteColliderTriggers.Keys)
             {
                 if (remoteCollider == null) continue;
-                foreach (var propCollider in propColliders)
-                    if (propCollider != null)
-                        Physics2D.IgnoreCollision(remoteCollider, propCollider, ignore);
+                foreach (var collider in colliders)
+                    if (collider != null)
+                        Physics2D.IgnoreCollision(remoteCollider, collider, ignore);
             }
         }
     }
 
     internal static void RefreshRemotePropCollisions(NetworkAvatarReplication? onlyReplica = null)
     {
-        foreach (var prop in FindObjectsOfType<Rigidbody2D>())
-            if (prop != null && (prop.GetComponentInParent<CrateScript>() != null ||
-                prop.GetComponentInParent<DroppedWeapon>() != null))
-                UpdateRemotePlayerPropCollisions(prop, onlyReplica);
+        foreach (var body in FindObjectsOfType<Rigidbody2D>())
+        {
+            if (body == null) continue;
+            if (WorldReplication.IsInteractivePropBodyUncached(body))
+                UpdateRemotePlayerPropCollisions(body, onlyReplica);
+            else 
+                IgnoreRemoteVehicleCollisions(body, onlyReplica);
+        }
     }
 
     internal static void TryGrabRemotePlayer(LevitatorScript levitator)

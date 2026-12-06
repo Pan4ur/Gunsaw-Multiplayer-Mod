@@ -296,6 +296,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
     {
         if (remoteAvatar != null)
         {
+            KartPassengers.UpdateVehicleCollisions(remoteBody, null);
             foreach (var remotePlayer in remoteAvatar.GetComponentsInChildren<PlayerScript>(true))
                 DestroyImmediate(remotePlayer);
             Destroy(remoteAvatar);
@@ -986,14 +987,6 @@ internal class NetworkAvatarReplication : MonoBehaviour
         }
     }
 
-    private void UpdateVehicleSupportCollisions()
-    {
-        if (!MultiplayerSession.IsHost || remoteBody == null || remoteBody.inVehicle) return;
-        var part = remoteGrounded && snapshotMechanism != null ? snapshotMechanism.GetComponent<VehiclePart>() : null;
-        var vehicle = part == null ? null : part.vehicle ?? part.GetComponentInParent<VehicleBase>();
-        KartPassengers.UpdateVehicleCollisions(remoteBody, vehicle);
-    }
-
     internal void UpdateRemotePhysicsMode(bool refreshPropCollisions = true)
     {
         if (remoteAvatar == null) return;
@@ -1002,7 +995,6 @@ internal class NetworkAvatarReplication : MonoBehaviour
             remoteBody.team = RemoteTeam(player.bodyScript);
 
         ApplyPlayerCollisionRule(player == null ? null : player.bodyScript);
-        UpdateVehicleSupportCollisions();
 
         if (remotePhysicsModeKnown) return;
         remotePhysicsModeKnown = true;

@@ -77,21 +77,49 @@ internal static class MultiplayerPlayerWoundPatch
     }
 }
 
+[HarmonyPatch(typeof(VehiclePart), "Start")]
+internal static class MultiplayerVehiclePartStartPatch
+{
+    private static void Postfix(VehiclePart __instance) => NetworkAvatarManager.IgnoreRemoteVehicleCollisions(__instance.rb);
+}
+
 [HarmonyPatch(typeof(VehiclePart), "OnCollisionEnter2D")]
-internal static class ClientVehicleCollisionPatch
+internal static class MultiplayerVehicleCollisionPatch
 {
     private static bool Prefix(VehiclePart __instance, Collision2D col)
     {
         if (!MultiplayerSession.IsConnected) return true;
-        if (!MultiplayerSession.IsHost || __instance == null || col == null || col.contactCount == 0)
+        if (__instance == null || col == null || col.contactCount == 0)
             return false;
-        if (__instance.isWheel || __instance.vehicle == null) return true;
+        var isHost = MultiplayerSession.IsHost;
+        if (__instance.isWheel || __instance.vehicle == null) return isHost;
         var hitBody = col.collider == null ? null : col.collider.GetComponentInParent<BodyScript>();
         if (hitBody == null && col.collider != null)
             hitBody = col.collider.GetComponentInParent<LimbScript>()?.body;
         if (hitBody != null && hitBody.inVehicle && hitBody.curVehicle == __instance.vehicle) return false;
         var normal = col.GetContact(0).normal;
         var impact = Mathf.Abs(Vector3.Dot(col.relativeVelocity, normal));
+        if (!isHost)
+        {
+            var localPlayer = PlayerScript.player?.bodyScript;
+            if (__instance.dmgcooldown > 0f || localPlayer == null || !localPlayer.isAlive ||
+                col.collider == null || col.collider.transform.root != localPlayer.transform.root) return false;
+
+            __instance.dmgcooldown = 0.3f;
+            if (!(impact > 6f)) return false;
+
+            var world = GunsawMultiplayerPlugin.World;
+            world?.QueueVehicleDamage(__instance, impact, true, CaptureContact(__instance.rb, col));
+            var velocity = __instance.rb.velocity;
+            if (world != null && world.bodies.renderedVelocities.TryGetValue(__instance.rb, out var renderedVelocity))
+                velocity = renderedVelocity;
+            if (hitBody == localPlayer && __instance.doBodyDamage && __instance.health > 0f && velocity.sqrMagnitude > 36f)
+            {
+                var position = __instance.transform.position;
+                NetworkAvatarManager.ApplyVehicleImpact(localPlayer, new VehicleImpactPacket(impact, position.x, position.y, true));
+            }
+            return false;
+        }
         if (__instance.dmgcooldown <= 0f && __instance.doBodyDamage && __instance.health > 0f && impact > 6f)
             NetworkAvatarManager.RouteVehicleImpact(hitBody, impact, __instance.transform.position, -normal * impact);
         var localBody = PlayerScript.player?.bodyScript;
@@ -102,6 +130,30 @@ internal static class ClientVehicleCollisionPatch
             NetworkAvatarManager.EjectRemoteVehicleOccupants(__instance.vehicle);
         }
         return true;
+    }
+
+    private static VehicleCollisionContact? CaptureContact(Rigidbody2D body, Collision2D collision)
+    {
+        if (WorldBodyReplication.IsDetachedVehiclePart(body)) return null;
+
+        var impulse = Vector2.zero;
+        var weightedPoint = Vector2.zero;
+        var totalNormalImpulse = 0f;
+        var playerCenter = (Vector2)collision.collider.bounds.center;
+        for (var index = 0; index < collision.contactCount; index++)
+        {
+            var contact = collision.GetContact(index);
+            var direction = Vector2.Dot(contact.normal, contact.point - playerCenter) >= 0f ? contact.normal : -contact.normal;
+            impulse += direction * contact.normalImpulse;
+            weightedPoint += contact.point * contact.normalImpulse;
+            totalNormalImpulse += contact.normalImpulse;
+        }
+
+        if (!(totalNormalImpulse > 0f)) return null;
+        var inverseRotation = Quaternion.Euler(0f, 0f, -body.rotation);
+        var localPoint = (Vector2)(inverseRotation * (weightedPoint / totalNormalImpulse - body.position));
+        var localImpulse = (Vector2)(inverseRotation * impulse);
+        return new VehicleCollisionContact(localPoint.x, localPoint.y, localImpulse.x, localImpulse.y);
     }
 }
 

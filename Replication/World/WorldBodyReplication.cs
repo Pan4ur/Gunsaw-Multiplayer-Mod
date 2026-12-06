@@ -182,9 +182,12 @@ public class WorldBodyReplication
         var interactiveProp = classifications[body].InteractiveProp;
         if (interactiveProp) interactivePropBodies.Add(body);
         else interactivePropBodies.Remove(body);
-        if (MultiplayerSession.IsHost && interactiveProp)
+        if (!MultiplayerSession.IsHost) 
+            MakeClientControlled(body);
+        else if (interactiveProp) 
             NetworkAvatarManager.UpdateRemotePlayerPropCollisions(body);
-        if (!MultiplayerSession.IsHost) MakeClientControlled(body);
+        else
+            NetworkAvatarManager.IgnoreRemoteVehicleCollisions(body);
     }
 
     internal void RemoveWorldBody(Rigidbody2D body)
