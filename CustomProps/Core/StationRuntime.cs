@@ -16,16 +16,18 @@ internal abstract class StationRuntime : MonoBehaviour
 
     internal static IEnumerable<StationRuntime> All => stations.Values;
     internal static bool HasCooldowns => stations.Values.Any(station => station != null && station.CooldownRemaining > 0f);
-    internal float CooldownRemaining => Mathf.Max(0f, readyAt - Time.unscaledTime);
+    internal float CooldownRemaining => PermanentCooldown ? 0f : Mathf.Max(0f, readyAt - Time.unscaledTime);
     protected virtual float PromptHeight => 1.2f;
     protected virtual float RadiusSquared => UseDistanceSquared;
     protected virtual bool EpochScoped => false;
+    protected virtual bool PermanentCooldown => false;
+    protected bool IsCoolingDown => PermanentCooldown ? useCount > 0 : CooldownRemaining > 0f;
     protected bool HasUsePrompt { get; private set; }
     protected SpriteRenderer? UseIcon => useIcon;
     internal Vector3 PromptPosition => transform.position + Vector3.up * PromptHeight;
 
     protected bool AvailableFor(ushort peerId) =>
-        !MultiplayerSession.PropHuntEnabled && !(oneTimeUse && HasUsed(peerId)) && CooldownRemaining <= 0f;
+        !MultiplayerSession.PropHuntEnabled && !(oneTimeUse && HasUsed(peerId)) && !IsCoolingDown;
 
     protected virtual bool CanOffer(BodyScript body, ushort peerId) => true;
     protected virtual bool TryAuthorize(BodyScript body, ushort peerId) => true;

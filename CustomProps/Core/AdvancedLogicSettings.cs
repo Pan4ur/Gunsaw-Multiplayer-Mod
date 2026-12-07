@@ -7,7 +7,7 @@ internal sealed partial class CustomPropEditorController
     private RectTransform? advancedSettingsPanel;
     private CustomPropMarker? advancedSettingsMarker;
     private AdvancedLogicData? advancedSettingsData;
-    private (string Operation, string Scope, string Audience, string Playback) advancedPanelLayout;
+    private (string Operation, string Scope, string Audience, string Playback, bool InteractionVisible) advancedPanelLayout;
     private CustomPropMarker? fieldMarker;
     private string? fieldOperation;
     private string? fieldScope;
@@ -172,7 +172,7 @@ internal sealed partial class CustomPropEditorController
             CloseAdvancedSettings();
             return;
         }
-        var layout = (data.operation, data.scope, data.hudAudience, data.soundMode);
+        var layout = (data.operation, data.scope, data.hudAudience, data.soundMode, data.interactionVisible);
         if (advancedSettingsPanel != null && (marker != advancedSettingsMarker || !ReferenceEquals(data, advancedSettingsData)
             || layout != advancedPanelLayout)) CloseAdvancedSettings();
         if (advancedSettingsPanel == null)
@@ -196,7 +196,10 @@ internal sealed partial class CustomPropEditorController
         advancedSettingsMarker = marker;
         advancedSettingsData = data;
         var sequence = definition.Kind == AdvancedLogicKind.Sequence;
-        var extraFields = extended ? fields.Skip(VisibleFieldCount(marker, fields.Length)).ToArray() : [];
+        var extraFields = extended ? fields.Skip(VisibleFieldCount(marker, fields.Length))
+            .Where(field => data.interactionVisible || field.DataBinding?.Name is
+                not (nameof(AdvancedLogicData.interactionColor) or nameof(AdvancedLogicData.interactionCooldownColor)))
+            .ToArray() : [];
         var switchCases = definition.Kind == AdvancedLogicKind.Switch;
         var declaresArguments = definition.Kind is AdvancedLogicKind.Function or AdvancedLogicKind.CustomEvent;
         var limit = sequence ? 64 : AdvancedLogicNode.MaxArguments;
@@ -357,7 +360,9 @@ internal sealed partial class CustomPropEditorController
                     }
                     var chooseMode = extended ? extraFields[index].IsValueInput : !sequence && !declaresArguments && !switchCases;
                     var chooseReference = extended && IsReferenceInput(extraFields[index]);
-                    var showColor = extended && definition.Kind == AdvancedLogicKind.Hud && extraFields[index].Label == "Color";
+                    var showColor = extended && extraFields[index].DataBinding?.Name is
+                        nameof(AdvancedLogicData.hudColor) or nameof(AdvancedLogicData.interactionColor)
+                        or nameof(AdvancedLogicData.interactionCooldownColor);
                     var modeWidth = chooseMode ? 85f : showColor ? 36f : 0f;
                     var pickerWidth = chooseReference ? 53f : 0f;
                     var input = TMP_DefaultControls.CreateInputField(new TMP_DefaultControls.Resources()).GetComponent<TMP_InputField>();

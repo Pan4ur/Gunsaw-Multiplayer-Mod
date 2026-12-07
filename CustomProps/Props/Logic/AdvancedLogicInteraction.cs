@@ -5,15 +5,24 @@ internal sealed class AdvancedLogicInteraction : StationRuntime
 {
     private static readonly Color32 buttonOrange = new(255, 153, 57, 255);
     private static Sprite? orangeScreen;
+    private static Sprite? neutralScreen;
     private static Sprite? editorSprite;
 
     private AdvancedLogicNode? node;
     private AdvancedLogicRuntime? runtime;
     private AudioClip? pressSound;
+    private SpriteRenderer? buttonDisplay;
+    private Sprite? buttonScreen;
+    private Light2D? buttonLight;
+    private Color defaultDisplayColor;
+    private Color buttonColor;
+    private Color? cooldownColor;
+    private bool buttonCoolingDown;
     private RectTransform? prompt;
     private float promptWidth;
 
     protected override bool EpochScoped => true;
+    protected override bool PermanentCooldown => node?.InteractionCooldown == -1;
     protected override float PromptHeight => 0.85f;
     protected override float RadiusSquared => node!.InteractionRadius * node.InteractionRadius;
 
@@ -29,7 +38,7 @@ internal sealed class AdvancedLogicInteraction : StationRuntime
                 return editorSprite = LogicPropIcon.Get("advanced-interaction");
 
             var texture = ReadSprite(frame, "Interaction button");
-            var screenSprite = GetOrangeScreen(screen);
+            var screenSprite = GetScreen(screen, orange: true);
             var screenPixels = screenSprite.texture.GetPixels32();
             var framePivot = frame.pivot - frame.textureRectOffset;
             var offset = framePivot - screenSprite.pivot;
@@ -60,7 +69,13 @@ internal sealed class AdvancedLogicInteraction : StationRuntime
                 runtime.Register(node);
             }
             Configure(false, node.InteractionCooldown);
-            if (!HeadlessLobbyService.IsHeadlessMode) CreateButtonVisual();
+            if (!HeadlessLobbyService.IsHeadlessMode)
+            {
+                var prefab = Resources.Load<GameObject>("Building/Button");
+                pressSound = prefab != null ? prefab.GetComponent<ButtonScript>()?.activateSound : null;
+                if (pressSound == null) pressSound = Resources.Load<AudioClip>("Sounds/buttonClick");
+                if (data.interactionVisible) CreateButtonVisual(prefab, data);
+            }
         }
         catch (InvalidOperationException error)
         {
@@ -70,45 +85,60 @@ internal sealed class AdvancedLogicInteraction : StationRuntime
         }
     }
 
-    private void CreateButtonVisual()
+    private void CreateButtonVisual(GameObject? prefab, AdvancedLogicData data)
     {
-        var prefab = Resources.Load<GameObject>("Building/Button");
+        buttonColor = ColorUtility.TryParseHtmlString(data.interactionColor?.Trim() ?? "", out var parsed) ? parsed : (Color)buttonOrange;
+        if (ColorUtility.TryParseHtmlString(data.interactionCooldownColor?.Trim() ?? "", out var cooling))
+            cooldownColor = cooling;
         var frame = prefab != null ? prefab.GetComponent<SpriteRenderer>() : null;
         var screen = prefab != null ? prefab.transform.Find("Screen")?.GetComponent<SpriteRenderer>() : null;
-        pressSound = prefab != null ? prefab.GetComponent<ButtonScript>()?.activateSound : null;
-        if (pressSound == null) pressSound = Resources.Load<AudioClip>("Sounds/buttonClick");
         if (frame == null || screen == null || screen.sprite == null)
         {
             CustomPropVisual.AddSprite(gameObject, LogicPropIcon.Get("advanced-interaction"));
-            return;
+            buttonDisplay = GetComponent<SpriteRenderer>();
         }
+        else
+        {
+            var renderer = gameObject.AddComponent<SpriteRenderer>();
+            renderer.sprite = frame.sprite;
+            renderer.sharedMaterial = frame.sharedMaterial;
+            renderer.sortingLayerID = frame.sortingLayerID;
+            renderer.sortingOrder = frame.sortingOrder;
 
-        var renderer = gameObject.AddComponent<SpriteRenderer>();
-        renderer.sprite = frame.sprite;
-        renderer.sharedMaterial = frame.sharedMaterial;
-        renderer.sortingLayerID = frame.sortingLayerID;
-        renderer.sortingOrder = frame.sortingOrder;
-
-        var display = Instantiate(screen, transform, false);
-        display.name = screen.name;
-        display.sprite = GetOrangeScreen(screen.sprite);
-        display.sortingOrder = renderer.sortingOrder + 1;
-        if (display.TryGetComponent<Light2D>(out var light)) light.color = buttonOrange;
+            buttonDisplay = Instantiate(screen, transform, false);
+            buttonDisplay.name = screen.name;
+            buttonDisplay.sortingOrder = renderer.sortingOrder + 1;
+            buttonScreen = screen.sprite;
+            buttonLight = buttonDisplay.GetComponent<Light2D>();
+        }
+        defaultDisplayColor = buttonDisplay.color;
+        SetButtonColor(buttonDisplay, buttonColor);
     }
 
-    private static Sprite GetOrangeScreen(Sprite source)
+    private void SetButtonColor(SpriteRenderer display, Color color)
     {
-        if (orangeScreen != null) return orangeScreen;
+        var orange = color == (Color)buttonOrange;
+        if (buttonScreen != null) display.sprite = GetScreen(buttonScreen, orange);
+        display.color = orange ? defaultDisplayColor : color;
+        if (buttonLight != null) buttonLight.color = color;
+    }
+
+    private static Sprite GetScreen(Sprite source, bool orange)
+    {
+        ref var cached = ref (orange ? ref orangeScreen : ref neutralScreen);
+        if (cached != null) return cached;
         var texture = ReadSprite(source, "Interaction button screen");
         var pixels = texture.GetPixels32();
         for (var index = 0; index < pixels.Length; index++)
         {
             var pixel = pixels[index];
-            pixels[index] = new Color32(pixel.g, (byte)(pixel.g * buttonOrange.g / 255), (byte)(pixel.g * buttonOrange.b / 255), pixel.a);
+            pixels[index] = orange
+                ? new Color32(pixel.g, (byte)(pixel.g * buttonOrange.g / 255), (byte)(pixel.g * buttonOrange.b / 255), pixel.a)
+                : new Color32(pixel.g, pixel.g, pixel.g, pixel.a);
         }
         texture.SetPixels32(pixels);
         texture.Apply(false);
-        return orangeScreen = CreateSprite(texture, source.pivot - source.textureRectOffset, source.pixelsPerUnit);
+        return cached = CreateSprite(texture, source.pivot - source.textureRectOffset, source.pixelsPerUnit);
     }
 
     private static Texture2D ReadSprite(Sprite source, string name)
@@ -174,6 +204,11 @@ internal sealed class AdvancedLogicInteraction : StationRuntime
     protected override void LateUpdate()
     {
         base.LateUpdate();
+        if (buttonDisplay != null && cooldownColor is { } cooling && buttonCoolingDown != IsCoolingDown)
+        {
+            buttonCoolingDown = IsCoolingDown;
+            SetButtonColor(buttonDisplay, buttonCoolingDown ? cooling : buttonColor);
+        }
         var camera = Camera.main;
         var point = HasUsePrompt && camera != null ? camera.WorldToScreenPoint(PromptPosition) : Vector3.zero;
         if (node == null || point.z <= 0 || HeadlessLobbyService.IsHeadlessMode)

@@ -73,6 +73,9 @@ internal sealed class AdvancedLogicData
     public bool interactionEnabled = true;
     public float interactionRadius = 1.25f;
     public int interactionCooldown;
+    public bool interactionVisible = true;
+    public string interactionColor = "#FF9939";
+    public string interactionCooldownColor = "";
 
     [NonSerialized] private AdvancedLogicArgument[]? arguments;
 
@@ -357,8 +360,8 @@ internal sealed class AdvancedLogicNode
             if (InteractionPrompt.Length is 0 or > 96 || InteractionPrompt.Any(char.IsControl)
                 || InteractionTeam.Length > 64 || InteractionTeam.Any(char.IsControl))
                 throw new InvalidOperationException("Use a single-line interaction prompt and optional team name.");
-            if (!(data.interactionRadius is >= 0.1f and <= 32) || data.interactionCooldown is < 0 or > 3600)
-                throw new InvalidOperationException("Interaction radius must be 0.1–32 and cooldown 0–3600 seconds.");
+            if (!(data.interactionRadius is >= 0.1f and <= 32) || data.interactionCooldown is < -1 or > 3600)
+                throw new InvalidOperationException("Interaction radius must be 0.1–32 and cooldown -1 or 0–3600 seconds.");
             InteractionRadius = data.interactionRadius;
             InteractionCooldown = data.interactionCooldown;
             InteractionEnabled = data.interactionEnabled;
