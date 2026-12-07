@@ -1,5 +1,4 @@
-using System.Runtime.Serialization.Json;
-using System.Text;
+using DiscordIPC.Internal;
 
 internal static class AdvancedLogicSerialization
 {
@@ -17,10 +16,6 @@ internal static class AdvancedLogicSerialization
                 values.Add(name, value);
         }
 
-        using var stream = new MemoryStream();
-        var serializer = new DataContractJsonSerializer(typeof(Dictionary<string, object>),
-            new DataContractJsonSerializerSettings { UseSimpleDictionaryFormat = true });
-        serializer.WriteObject(stream, values);
-        return Encoding.UTF8.GetString(stream.ToArray());
+        return MiniJson.Serialize(values);
     }
 }

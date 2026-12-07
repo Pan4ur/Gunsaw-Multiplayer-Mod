@@ -440,7 +440,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
             ShowGenericFields(marker, false);
             return;
         }
-        if (!editor.teamField.isFocused) EnableTeamFieldForPlayerSpawn();
+        if (!editor.teamField.isFocused) EnableTeamFieldForPlayerSpawn(component);
         if (!editor.idField.isFocused) EnableIdFieldForColoredLamp();
         if (!editor.sizeXField.isFocused) EnableSizeFieldForLampAngle();
         if (!editor.forceXField.isFocused) EnableRespawnTimeForWeapon();
@@ -749,10 +749,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         editor.idField?.onValueChanged.AddListener(value => CommitNote(value, false));
         editor.tarIdField?.onValueChanged.AddListener(value => CommitNote(value, true));
         if (editor.teamField != null)
-        {
             editor.teamField.onEndEdit.AddListener(value => CommitField(editor.teamField));
-            editor.teamField.onEndEdit.AddListener(value => CommitPlayerSpawnTeam());
-        }
         if (editor.forceXField != null)
         {
             editor.forceXField.onEndEdit.AddListener(value => CommitField(editor.forceXField));
@@ -777,28 +774,16 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         field.inputType = TMP_InputField.InputType.Standard;
     }
 
-    internal void EnableTeamFieldForPlayerSpawn()
+    internal void EnableTeamFieldForPlayerSpawn(LevelPartGame levelPart)
     {
         if (editor == null || editor.teamField == null) return;
-        var selected = selectedField == null ? null : selectedField.GetValue(editor) as GameObject;
-        var levelPart = selected == null ? null : selected.GetComponent<LevelPartGame>();
         if (levelPart == null || levelPart.part == null || levelPart.part.path != "Building/PlayerSpawn") return;
         levelPart.showTeam = true;
-        editor.teamField.text = levelPart.part.team ?? "";
+        editor.teamField.SetTextWithoutNotify(levelPart.part.team ?? "");
         SetEditable(editor.teamField);
         var label = FindNativeFieldLabel(editor.teamField, "Team");
         if (label != null) label.text = "Team";
         SetPlaceholder(editor.teamField, "ID, name or color (empty = any)");
-    }
-
-    internal void CommitPlayerSpawnTeam()
-    {
-        if (!LevelEditorReplication.CanEdit) return;
-        if (editor == null || editor.teamField == null) return;
-        var selected = selectedField == null ? null : selectedField.GetValue(editor) as GameObject;
-        var levelPart = selected == null ? null : selected.GetComponent<LevelPartGame>();
-        if (levelPart == null || levelPart.part == null || levelPart.part.path != "Building/PlayerSpawn") return;
-        levelPart.part.team = editor.teamField.text.Trim();
     }
 
     internal void EnableIdFieldForColoredLamp()
@@ -878,7 +863,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         var levelPart = selected == null ? null : selected.GetComponent<LevelPartGame>();
         if (!WeaponPropRespawnSystem.IsWeaponSpawn(levelPart)) return;
         levelPart.showForce = true;
-        editor.forceXField.text = WeaponPropRespawnSystem.EditorTime(levelPart.part).ToString();
+        editor.forceXField.SetTextWithoutNotify(WeaponPropRespawnSystem.EditorTime(levelPart.part).ToString());
         SetEditable(editor.forceXField);
        
         if (editor.forceYField != null)
@@ -907,10 +892,10 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
     private static bool IsColoredLamp(LevelPartGame levelPart)
     {
         return levelPart != null && levelPart.part != null &&
-               (levelPart.fullName == "Colored Lamp" ||
-                (!string.IsNullOrEmpty(levelPart.part.path) &&
-                 levelPart.part.path.IndexOf("Lamp", StringComparison.OrdinalIgnoreCase) >= 0));
+               (levelPart.fullName == "Colored Lamp" || IsLampPath(levelPart.part.path));
     }
+
+    internal static bool IsLampPath(string path) => path?.IndexOf("Lamp", StringComparison.OrdinalIgnoreCase) >= 0;
 
     private void Update()
     {

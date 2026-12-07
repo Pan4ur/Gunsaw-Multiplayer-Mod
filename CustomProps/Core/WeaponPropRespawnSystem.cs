@@ -3,6 +3,7 @@ using UnityEngine;
 internal sealed class WeaponPropRespawnSystem : MonoBehaviour
 {
     private const float FormatMarker = -987654f;
+    private const float RoundedFormatMarker = -987654.0625f;
     private static readonly List<Entry> entries = new List<Entry>();
     private static readonly List<DroppedWeapon> weapons = new List<DroppedWeapon>();
     private static WeaponPropRespawnSystem instance;
@@ -18,7 +19,7 @@ internal sealed class WeaponPropRespawnSystem : MonoBehaviour
         if (level == null || level.parts == null) return;
         foreach (var part in level.parts)
         {
-            if (part == null || part.force.y != FormatMarker || part.force.x < 0f) continue;
+            if (!HasEditorTime(part) || part.force.x < 0f) continue;
             var prefab = Resources.Load<GameObject>(part.path);
             if (prefab == null || !prefab.CompareTag("WepSpawn")) continue;
             var preset = LevelLoader.GetWeaponByName(part.team);
@@ -92,7 +93,10 @@ internal sealed class WeaponPropRespawnSystem : MonoBehaviour
                (levelPart.CompareTag("WepSpawn") || string.Equals(levelPart.fullName, "Weapon", StringComparison.OrdinalIgnoreCase) ||
                 (!string.IsNullOrEmpty(levelPart.part.path) && levelPart.part.path.IndexOf("Weapon", StringComparison.OrdinalIgnoreCase) >= 0));
 
-    internal static float EditorTime(LevelPart part) => part != null && part.force.y == FormatMarker ? part.force.x : -1f;
+    private static bool HasEditorTime(LevelPart part) =>
+        part != null && part.force.y is FormatMarker or RoundedFormatMarker;
+
+    internal static float EditorTime(LevelPart part) => HasEditorTime(part) ? part.force.x : -1f;
 
     internal static void SetEditorTime(LevelPart part, float value)
     {

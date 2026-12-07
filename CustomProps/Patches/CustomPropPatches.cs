@@ -1,5 +1,7 @@
 using HarmonyLib;
 using System.Reflection;
+using System.Reflection.Emit;
+using TMPro;
 using UnityEngine;
 
 [HarmonyPatch(typeof(CameraFollow), "Update")]
@@ -60,14 +62,48 @@ internal static class AdvancedLogicEditorModalPatch
 [HarmonyPatch(typeof(LevelEditor), "GetLevelCode")]
 internal static class CustomPropEditorSavePatch
 {
+    private static readonly MethodInfo? roundPart = typeof(LevelEditor).GetMethod("LevelEditorPlusRoundLevelPart", AccessTools.all);
+    private static readonly Action<LevelPart>? round = roundPart?.CreateDelegate(typeof(Action<LevelPart>)) as Action<LevelPart>;
+
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var getSize = AccessTools.PropertyGetter(typeof(SpriteRenderer), nameof(SpriteRenderer.size));
+        var sizeForSave = AccessTools.Method(typeof(CustomPropEditorSavePatch), nameof(SizeForSave));
+        var roundForSave = AccessTools.Method(typeof(CustomPropEditorSavePatch), nameof(RoundForSave));
+        foreach (var instruction in instructions)
+        {
+            if (instruction.Calls(getSize))
+            {
+                instruction.opcode = OpCodes.Call;
+                instruction.operand = sizeForSave;
+            }
+            else if (roundPart != null && instruction.Calls(roundPart))
+                instruction.operand = roundForSave;
+            yield return instruction;
+        }
+    }
+
+    private static Vector2 SizeForSave(SpriteRenderer renderer)
+    {
+        var part = renderer.GetComponent<LevelPartGame>().part;
+        return renderer.drawMode == SpriteDrawMode.Tiled && !CustomPropEditorController.IsLampPath(part.path)
+            ? renderer.size
+            : part.size;
+    }
+
+    private static void RoundForSave(LevelPart part)
+    {
+        var size = part.size;
+        var force = part.force;
+        round!(part);
+        part.size = size;
+        part.force = force;
+    }
+
     private static void Prefix(LevelEditor __instance)
     {
         var controller = CustomPropEditorController.Ensure(__instance);
-        if (controller != null)
-        {
-            controller.CommitPlayerSpawnTeam();
-            controller.CommitColoredLampId();
-        }
+        if (controller != null) controller.CommitColoredLampId();
     }
 
     private static void Postfix(LevelEditor __instance, bool __0, ref string __result)
@@ -169,10 +205,25 @@ internal static class CustomPropRuntimeLoadPatch
 [HarmonyPatch(typeof(LevelEditor), "SelectPart")]
 internal static class CustomPropEditorSelectPartPatch
 {
-    private static void Prefix(LevelEditor __instance)
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var setText = AccessTools.PropertySetter(typeof(TMP_InputField), nameof(TMP_InputField.text));
+        var setTextWithoutNotify = AccessTools.Method(typeof(TMP_InputField), nameof(TMP_InputField.SetTextWithoutNotify));
+        foreach (var instruction in instructions)
+        {
+            if (instruction.Calls(setText)) instruction.operand = setTextWithoutNotify;
+            yield return instruction;
+        }
+    }
+
+    private static void Prefix(LevelEditor __instance, Collider2D __0)
     {
         var controller = CustomPropEditorController.Ensure(__instance);
-        if (controller != null) controller.RestoreNativeInspector();
+        if (controller != null)
+        {
+            controller.RestoreNativeInspector();
+            controller.EnableTeamFieldForPlayerSpawn(__0.GetComponent<LevelPartGame>());
+        }
     }
 
     private static void Postfix(LevelEditor __instance)
@@ -181,7 +232,6 @@ internal static class CustomPropEditorSelectPartPatch
         if (controller != null)
         {
             controller.RefreshInspectorImmediate();
-            controller.EnableTeamFieldForPlayerSpawn();
             controller.EnableIdFieldForColoredLamp();
             controller.EnableSizeFieldForLampAngle();
             controller.EnableRespawnTimeForWeapon();
