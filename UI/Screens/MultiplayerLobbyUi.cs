@@ -1761,6 +1761,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         private string source = "";
         private float sourceWidth;
         private float started;
+        private float stepDuration = 0.24f;
         private int offset = -1;
 
         private void Awake()
@@ -1770,10 +1771,11 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
             label.overflowMode = TextOverflowModes.Truncate;
         }
 
-        internal void SetValue(string value)
+        internal void SetValue(string value, float scrollDuration = float.PositiveInfinity)
         {
             if (source == value) return;
             source = value;
+            stepDuration = Mathf.Min(0.24f, scrollDuration / Mathf.Max(1, source.Length));
             sourceWidth = label.GetPreferredValues(source).x;
             label.text = source;
             started = Time.unscaledTime;
@@ -1790,7 +1792,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         {
             if (sourceWidth <= label.rectTransform.rect.width) return;
             var elapsed = Mathf.Max(0f, Time.unscaledTime - started - 1.6f);
-            var nextOffset = (int)(elapsed / 0.24f);
+            var nextOffset = (int)(elapsed / stepDuration);
             if (offset != nextOffset || label.havePropertiesChanged)
             {
                 offset = nextOffset;
@@ -1807,7 +1809,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
                 last = index;
             }
             if (first < 0) return;
-            var phase = elapsed % 0.24f / 0.24f;
+            var phase = elapsed % stepDuration / stepDuration;
             FadeCharacter(first, elapsed == 0f ? 1f : 1f - phase);
             FadeCharacter(last, elapsed == 0f ? 1f : phase);
             label.UpdateVertexData(TMP_VertexDataUpdateFlags.Colors32);

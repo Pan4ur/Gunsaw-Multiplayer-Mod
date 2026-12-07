@@ -60,7 +60,7 @@ internal static class EmoteInputPatches
         __state = (__instance.scrollSwap, false);
         if (PlayerEmotes.CapturesMenuInput)
             __instance.scrollSwap = false;
-        if (PlayerEmotes.CapturesHelpClick && __instance.keys != null &&
+        if ((PlayerEmotes.CapturesHelpClick || MultiplayerHud.CapturesHeadlessVoteClick) && __instance.keys != null &&
             __instance.keys.TryGetValue("Fire", out var fire) && fire == KeyCode.Mouse0)
         {
             __instance.keys["Fire"] = KeyCode.None;

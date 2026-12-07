@@ -1046,7 +1046,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         return font;
     }
 
-    private void ApplyChatFont(TMP_Text text)
+    internal void ApplyChatFont(TMP_Text text)
     {
         if (chatFont == null) return;
         text.font = chatFont;

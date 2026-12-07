@@ -1,5 +1,6 @@
 using BepInEx;
 using BepInEx.Configuration;
+using GunsawMultiplayer;
 using System.Globalization;
 using System.Net;
 using System.Text;
@@ -40,7 +41,11 @@ internal sealed class HeadlessLobbyService : IDisposable
     private Timer keepAliveTimer;
     private int keepAliveInFlight;
     private string defaultMapJson = "";
-    private readonly Dictionary<string, HashSet<PeerState>> votes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly AddonChannel voteChannel;
+    private HeadlessVote? activeVote;
+    private int voteId;
+    private int voteRevision;
+    private double nextVoteUpdate;
     private readonly Dictionary<ushort, PeerState> knownPeers = new();
 
     internal HeadlessLobbyService(GunsawMultiplayerPlugin plugin)
@@ -50,6 +55,9 @@ internal sealed class HeadlessLobbyService : IDisposable
         IsEnabled = LobbySettingsSchema.HasCommandLineFlag(commandLineArgs, "-headlessLobby");
         operatorName = LobbySettingsSchema.CommandLineValue(commandLineArgs, "--operator").Trim();
         if (operatorName.StartsWith("-", StringComparison.Ordinal)) operatorName = "";
+        voteChannel = MultiplayerApi.RegisterPacketChannel("gunsaw.multiplayer.headless-vote");
+        voteChannel.RegisterPacket<HeadlessVoteStatus>(1, HeadlessVoteStatus.Read, ReceiveVoteStatus);
+        voteChannel.RegisterPacket<HeadlessVoteChoice>(2, HeadlessVoteChoice.Read, ReceiveVoteChoice);
         Instance = this;
     }
 
@@ -131,6 +139,7 @@ internal sealed class HeadlessLobbyService : IDisposable
     {
         if (!IsEnabled) return;
         SendHelpToNewPlayers();
+        UpdateVote();
         HideHostAvatar();
         if (!startPending || !MultiplayerSession.IsHosting || SceneLoader.main == null) return;
         startPending = false;
@@ -158,7 +167,7 @@ internal sealed class HeadlessLobbyService : IDisposable
         startPending = false;
         webOperator = null;
         knownPeers.Clear();
-        votes.Clear();
+        activeVote = null;
     }
 
     internal void FixedTick()
@@ -207,19 +216,20 @@ internal sealed class HeadlessLobbyService : IDisposable
             return true;
         }
         if (string.Equals(command, "!votedefault", StringComparison.OrdinalIgnoreCase))
-            return RegisterVote(sender, "default", "default map");
+            return StartVote(senderId, session, sender, "default", "load the default map");
         if (string.Equals(command, "!vote restart", StringComparison.OrdinalIgnoreCase))
-            return RegisterVote(sender, "restart", "restart");
-        const string changePrefix = "!vote change ";
+            return StartVote(senderId, session, sender, "restart", "restart the current map");
+        const string changeCommand = "!vote change";
+        const string changePrefix = changeCommand + " ";
+        if (string.Equals(command, changeCommand, StringComparison.OrdinalIgnoreCase))
+        {
+            SendChat("Usage: !vote change <map name or scene>", senderId, session);
+            return true;
+        }
         if (command.StartsWith(changePrefix, StringComparison.OrdinalIgnoreCase))
         {
             var target = command.Substring(changePrefix.Length).Trim();
-            if (string.IsNullOrEmpty(target))
-            {
-                SendChat("Usage: !vote change <map name or scene>", senderId, session);
-                return true;
-            }
-            return RegisterVote(sender, "change:" + target, "change to " + target);
+            return StartVote(senderId, session, sender, "change:" + target, "change the map to " + target);
         }
         return false;
     }
@@ -351,32 +361,64 @@ internal sealed class HeadlessLobbyService : IDisposable
         }
     }
 
-    private bool RegisterVote(PeerState voter, string target, string description)
+    private bool StartVote(ushort senderId, int session, PeerState proposer, string target, string action)
     {
-        var active = new HashSet<PeerState>(MultiplayerSession.PeerConnections());
-        if (!active.Contains(voter)) return true;
-        var isOperator = IsOperator(voter);
-        if (!isOperator)
+        if (activeVote != null)
         {
-            foreach (var vote in votes.Values)
-                vote.RemoveWhere(peer => ReferenceEquals(peer, voter) || !active.Contains(peer));
-            if (!votes.TryGetValue(target, out var voters))
-            {
-                voters = new HashSet<PeerState>();
-                votes[target] = voters;
-            }
-            voters.Add(voter);
-            var needed = active.Count / 2 + 1;
-            SendChat("Vote " + description + ": " + voters.Count + "/" + needed + ".");
-            if (voters.Count < needed) return true;
+            SendChat("A vote is already in progress.", senderId, session);
+            return true;
         }
-        votes.Clear();
-        levelChangeRevision++;
-        SendChat((isOperator ? "Operator: " : "Vote passed: ") + description + ".");
-        if (target == "restart") RestartCurrentLevel();
-        else if (target == "default") StartCustomLevel(defaultMapJson);
-        else StartMapChange(target.Substring("change:".Length));
+        activeVote = new HeadlessVote(++voteId, proposer, target, action, Time.realtimeSinceStartupAsDouble);
+        nextVoteUpdate = 0;
+        UpdateVote();
+        SendChat("Vote started.", senderId, session);
         return true;
+    }
+
+    private void ReceiveVoteChoice(ushort senderId, HeadlessVoteChoice choice)
+    {
+        if (IsHeadlessServer && activeVote is { } vote && MultiplayerSession.GetPeer(senderId) is PeerState voter &&
+            vote.TryCast(choice.Id, voter, choice.Yes, Time.realtimeSinceStartupAsDouble))
+            nextVoteUpdate = 0;
+    }
+
+    private static void ReceiveVoteStatus(ushort senderId, HeadlessVoteStatus status)
+    {
+        if (!MultiplayerSession.IsHost && senderId == MultiplayerSession.HostPeerId)
+            MultiplayerHud.Instance?.ReceiveHeadlessVote(status);
+    }
+
+    internal bool TrySendVote(int id, bool yes) =>
+        voteChannel.TrySend(MultiplayerSession.HostPeerId, new HeadlessVoteChoice(id, yes));
+
+    private void UpdateVote()
+    {
+        if (activeVote is not { } vote || !MultiplayerSession.IsHosting) return;
+        var now = Time.realtimeSinceStartupAsDouble;
+        var remaining = vote.EndsAt - now;
+        if (remaining > 0 && now < nextVoteUpdate) return;
+        var (yes, no, needed) = vote.Count(MultiplayerSession.PeerConnections());
+        if (remaining > 0)
+        {
+            nextVoteUpdate = now + 1;
+            var milliseconds = (ushort)Math.Min(HeadlessVote.DurationSeconds * 1000, Math.Ceiling(remaining * 1000));
+            var status = new HeadlessVoteStatus(++voteRevision, vote.Id, milliseconds,
+                yes, no, needed, vote.Proposer.Name + " proposes to " + vote.Action);
+            foreach (var peerId in voteChannel.GetCompatiblePeerIds())
+                if (!ReferenceEquals(vote.Proposer, MultiplayerSession.GetPeer(peerId)))
+                    voteChannel.TrySend(peerId, status);
+            return;
+        }
+
+        activeVote = null;
+        voteChannel.Broadcast(new HeadlessVoteStatus(++voteRevision, vote.Id, 0, 0, 0, 0, ""));
+        var passed = yes >= needed;
+        SendChat($"Vote {(passed ? "passed" : "failed")}: {vote.Action} ({yes} YES, {no} NO, {needed} YES needed).");
+        if (!passed) return;
+        levelChangeRevision++;
+        if (vote.Target == "restart") RestartCurrentLevel();
+        else if (vote.Target == "default") StartCustomLevel(defaultMapJson);
+        else StartMapChange(vote.Target.Substring("change:".Length));
     }
 
     private void StartMapChange(string mapOrScene)

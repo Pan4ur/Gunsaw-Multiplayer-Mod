@@ -125,6 +125,6 @@ internal sealed class AdvancedLogicInputControls
         return binding;
     }
 
-    private static bool GameUses(KeyCode key) => Array.IndexOf(Controls.keys, key) >= 0
+    private static bool GameUses(KeyCode key) => MultiplayerHud.IsHeadlessVoteKeyReserved(key) || Array.IndexOf(Controls.keys, key) >= 0
         || PlayerScript.player != null && PlayerScript.player.keys != null && PlayerScript.player.keys.ContainsValue(key);
 }
