@@ -376,7 +376,7 @@ internal sealed class LogicTickService : MonoBehaviour
             var textHeight = diagnosticLabel.GetPreferredValues(diagnosticText, textWidth, 0).y + 8;
             OverlayUi.Place(diagnosticLabel.rectTransform, 4, 4, textWidth, textHeight);
         }
-        diagnosticScroll.content.sizeDelta = new Vector2(0, diagnosticLabel.rectTransform.sizeDelta.y + 8 - viewHeight);
+        diagnosticScroll.content.sizeDelta = new Vector2(0, Mathf.Max(viewHeight, diagnosticLabel.rectTransform.sizeDelta.y + 8));
     }
 
     private void CreateDiagnosticsView(AdvancedLogicRuntime runtime)

@@ -928,7 +928,16 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         }
 
         if (!changingSpecies) pendingRespawnStartingWeapon = startingWeapon;
-        if (changingSpecies) newBody.WakeUp();
+        if (changingSpecies)
+        {
+            newBody.WakeUp();
+            foreach (var manager in newBody.GetComponentsInChildren<DismemberManager>(true))
+            {
+                manager.currentDamage = 0f;
+                manager.damageFall += 4f;
+                manager.damageReq *= 1.8f;
+            }
+        }
         LobbyHealthRule.Apply(newBody, MultiplayerSession.HealthFactor, baseMaxHealth);
         if (!changingSpecies) ReviveRespawnBody(newBody);
         newBody.isPlayer = true;
@@ -1052,9 +1061,13 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
             localPlayerInstance.BodyAmmoChanged();
             localPlayerInstance.curHealthShow = newBody.health;
             localPlayerInstance.curStaminaShow = newBody.stamina;
-            RebindLimbDamageIndicators(localPlayerInstance, newBody, oldBody);
-            if (!changingSpecies)
+            if (changingSpecies)
             {
+                BindSpeciesLimbDamageIndicators(localPlayerInstance, newBody);
+            }
+            else
+            {
+                RebindLimbDamageIndicators(localPlayerInstance, newBody, oldBody);
                 localPlayerInstance.UnDie();
                 localRespawnProtectionUntil = MultiplayerSession.IsInLobby ? Time.unscaledTime + RespawnProtectionSeconds : -1f;
             }
@@ -1115,6 +1128,22 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
                         tail.velocity += difference;
             if (!replacement.rb.freezeRotation) replacement.rb.angularVelocity = previous.rb.angularVelocity;
         }
+    }
+
+    private static void BindSpeciesLimbDamageIndicators(PlayerScript player, BodyScript body)
+    {
+        int[] limbIndices = [0, 1, 2, 9];
+        var managers = player.dismemberMananagers;
+        if (managers != null)
+            for (var slot = 0; slot < managers.Length; slot++)
+            {
+                var index = slot < limbIndices.Length ? limbIndices[slot] : -1;
+                var limb = index >= 0 && index < body.limbs.Count ? body.limbs[index] : null;
+                managers[slot] = limb != null ? limb.GetComponent<DismemberManager>() : null;
+            }
+        if (player.limbImages != null)
+            foreach (var image in player.limbImages)
+                if (image != null) image.color = Color.clear;
     }
 
     private static void RebindLimbDamageIndicators(PlayerScript player, BodyScript newBody, BodyScript oldBody)
