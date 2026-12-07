@@ -76,6 +76,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         LogicTickService.ResetRuntime();
         runtimeInstances.Clear();
         RuntimeProps.Clear();
+        MapNpcUid.Bodies.Clear();
         UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= OnRuntimeSceneUnloaded;
         if (loader != null)
         {
@@ -134,6 +135,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         AdvancedLogicPlayerActions.ResetMap();
         RuntimeProps.Clear();
         runtimeInstances.Clear();
+        MapNpcUid.Bodies.Clear();
         runtimePropScene = int.MinValue;
         UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= OnRuntimeSceneUnloaded;
     }

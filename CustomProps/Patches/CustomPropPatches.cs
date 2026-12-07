@@ -104,6 +104,7 @@ internal static class CustomPropEditorSavePatch
     {
         var controller = CustomPropEditorController.Ensure(__instance);
         if (controller != null) controller.CommitColoredLampId();
+        MapNpcUid.ClearCopiedUids(__instance);
     }
 
     private static void Postfix(LevelEditor __instance, bool __0, ref string __result)
@@ -126,6 +127,7 @@ internal static class CustomPropEditorDuplicatePatch
     private static void Postfix(LevelEditor __instance)
     {
         if (!LevelEditorReplication.CanEdit) return;
+        MapNpcUid.ClearCopiedUids(__instance);
         var controller = CustomPropEditorController.Ensure(__instance);
         if (controller != null)
             controller.DuplicateSelected();
@@ -168,7 +170,9 @@ internal static class CustomPropEditorPastePatch
 
     private static void Postfix(LevelEditor __instance, PasteState? __state, bool __runOriginal)
     {
-        if (__state == null || !__runOriginal) return;
+        if (!__runOriginal) return;
+        MapNpcUid.ClearCopiedUids(__instance);
+        if (__state == null) return;
         LevelEditorPlusCompatibility.SelectPasted(__instance, __state.Created, __state.OnlyCustom);
         __instance.SetInfoText(__state.Clipboard.Count + " object(s) pasted.");
         if (__state.OnlyCustom) saveState?.Invoke(__instance, null);
@@ -184,6 +188,24 @@ internal static class CustomPropEditorPastePatch
 [HarmonyPatch(typeof(LevelLoader), "Start")]
 internal static class CustomPropRuntimeLoadPatch
 {
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var codes = instructions.ToList();
+        var path = AccessTools.Field(typeof(LevelPart), nameof(LevelPart.path));
+        var pathIndex = codes.FindIndex(code => code.LoadsField(path));
+        if (pathIndex < 1) throw new InvalidOperationException("Map part path load not found.");
+        var instantiateIndex = codes.FindIndex(pathIndex + 1, code =>
+            code.operand is MethodInfo method && method.DeclaringType == typeof(UnityEngine.Object)
+            && method.Name == nameof(UnityEngine.Object.Instantiate) && method.ReturnType == typeof(GameObject)
+            && method.GetParameters().Length == 3);
+        if (instantiateIndex < 0) throw new InvalidOperationException("Map part instantiation not found.");
+        var loadPart = new CodeInstruction(codes[pathIndex - 1].opcode, codes[pathIndex - 1].operand);
+        loadPart.MoveLabelsFrom(codes[instantiateIndex]);
+        codes[instantiateIndex].operand = AccessTools.Method(typeof(MapNpcUid), nameof(MapNpcUid.Instantiate));
+        codes.Insert(instantiateIndex, loadPart);
+        return codes;
+    }
+
     private static void Prefix(LevelLoader __instance)
     {
         CustomPropEditorController.PrepareRuntime(__instance);
@@ -239,11 +261,50 @@ internal static class CustomPropEditorSelectPartPatch
     }
 }
 
+[HarmonyPatch]
+internal static class CustomPropEditorTransformPatch
+{
+    private static readonly MethodInfo? handleSingleSelect = typeof(LevelEditor).GetMethod("HandleSingleSelectInput", AccessTools.all);
+
+    private static bool Prepare() => handleSingleSelect != null;
+
+    private static MethodBase? TargetMethod() => handleSingleSelect;
+
+    private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+    {
+        var setText = AccessTools.PropertySetter(typeof(TMP_InputField), nameof(TMP_InputField.text));
+        var setTransformText = AccessTools.Method(typeof(CustomPropEditorTransformPatch), nameof(SetTransformText));
+        foreach (var instruction in instructions)
+        {
+            if (instruction.Calls(setText))
+            {
+                yield return new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(instruction).MoveBlocksFrom(instruction);
+                instruction.opcode = OpCodes.Call;
+                instruction.operand = setTransformText;
+            }
+            yield return instruction;
+        }
+    }
+
+    private static void SetTransformText(TMP_InputField field, string text, LevelEditor editor)
+    {
+        if ((field == editor.sizeXField || field == editor.sizeYField) && UsesSizeFieldsForSettings(editor.currentlySelected))
+            return;
+        field.text = text;
+    }
+
+    internal static bool UsesSizeFieldsForSettings(GameObject selected) =>
+        selected != null && selected.TryGetComponent<CustomPropMarker>(out var marker) &&
+        marker.Definition != null && marker.Definition is not ICustomPropAreaDefinition;
+}
+
 [HarmonyPatch(typeof(LevelEditor), nameof(LevelEditor.UpdatePart))]
-internal static class PaperNoteNativeFieldsPatch
+internal static class CustomPropEditorNativeFieldsPatch
 {
     private static bool Prefix(LevelEditor __instance, int __0)
     {
+        if (__0 is 3 or 4)
+            return !CustomPropEditorTransformPatch.UsesSizeFieldsForSettings(__instance.currentlySelected);
         if (__0 is not (7 or 8 or 9) || __instance.currentlySelected == null) return true;
         return __instance.currentlySelected.GetComponent<LevelPartGame>()?.part?.path != PaperNoteData.Path;
     }

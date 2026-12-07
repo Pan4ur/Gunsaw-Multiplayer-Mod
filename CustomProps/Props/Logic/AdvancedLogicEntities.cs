@@ -13,6 +13,14 @@ internal sealed partial class AdvancedLogicUnityWorld
         }
 
         var term = operation == "ALLENTITIES" ? "" : filter.String;
+        if (operation == "NPCBYUID")
+        {
+            if (MapNpcUid.Bodies.TryGetValue(term, out var body) && body != null
+                && CaptureEntity(body).Entity is AdvancedLogicEntityRef reference)
+                yield return AdvancedLogicValue.Npc(reference);
+            yield break;
+        }
+
         if (operation is "PROPSBYTYPE" or "PROPSBYUID" or "PROPSBYTAG")
         {
             foreach (var pair in CustomPropEditorController.RuntimeProps)

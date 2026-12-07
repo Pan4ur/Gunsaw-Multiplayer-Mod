@@ -61,6 +61,14 @@ internal sealed class LevelEditorReplication : MonoBehaviour
 
     internal static bool IsLocalEditor => !MultiplayerSession.IsHosting && GunsawMultiplayerPlugin.Instance?.HasLocalLevelEditorTarget == true;
 
+    internal static Guid? ObjectId(LevelPartGame component)
+    {
+        if (instance == null) return null;
+        foreach (var pair in instance.objects)
+            if (pair.Value == component) return pair.Key;
+        return null;
+    }
+
     internal static bool CanEdit
     {
         get
@@ -335,12 +343,14 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         
         CustomPropEditorController.Ensure(editor).SynchronizeForReplication();
         var known = objects.Where(pair => pair.Value != null).ToDictionary(pair => pair.Value.GetInstanceID(), pair => pair.Key);
+        var npcUids = new HashSet<string>();
         foreach (Transform child in editor.transform)
         {
             var component = child.GetComponent<LevelPartGame>();
             if (component == null || !child.gameObject.activeSelf) continue;
             if (!known.TryGetValue(component.GetInstanceID(), out var id)) id = Guid.NewGuid();
             objects[id] = component;
+            MapNpcUid.ClearCopiedUid(component.part, npcUids);
             var part = CopyPart(component.part);
             part.pos = child.position;
             part.rot = Mathf.Round(child.eulerAngles.z * 1000f) / 1000f % 360f;

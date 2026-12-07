@@ -150,7 +150,8 @@ internal static class AdvancedLogicGameOperations
         [
             Query("AllEntities", []), Query("EntitiesByType", [new("Type", Type.String)]), Query("EntitiesByTag", [tag]),
             Query("EntitiesInArea", [center, area], Cost.Physics), Query("PropsByType", [new("Prop type", Type.String)]),
-            Query("PropsByUID", [new("Prop UID", Type.String)]), Query("PropsByTag", [tag])
+            Query("PropsByUID", [new("Prop UID", Type.String)]), Query("PropsByTag", [tag]),
+            Query("NpcByUID", [new("NPC UID", Type.String)], Cost.Direct)
         ]),
         [Kind.QueryFilter] = new(3, 7, false,
         [

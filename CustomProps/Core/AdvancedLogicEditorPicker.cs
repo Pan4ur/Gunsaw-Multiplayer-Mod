@@ -33,7 +33,7 @@ internal sealed partial class CustomPropEditorController
 
     private static CustomPropField? MapUidField(AdvancedLogicDefinition definition, AdvancedLogicData data, CustomPropField[] fields) =>
         definition.Kind == AdvancedLogicKind.QueryEntities
-            && AdvancedLogicGameOperations.NormalizeOperation(definition.Kind, data.operation) == "PROPSBYUID"
+            && AdvancedLogicGameOperations.NormalizeOperation(definition.Kind, data.operation) is "PROPSBYUID" or "NPCBYUID"
             ? fields.FirstOrDefault(field => field.Write == definition.Fields[2].Write)
             : null;
 
@@ -49,15 +49,39 @@ internal sealed partial class CustomPropEditorController
         if (marker.Definition is not AdvancedLogicDefinition definition || data is not AdvancedLogicData advanced) return;
         if (field == MapUidField(definition, advanced, DisplayedFields(marker)))
         {
-            var choices = markers.Where(other => other != null && other != marker && other.Definition != null)
-                .Select(other => (Name: string.IsNullOrEmpty(other.Instance.Name) ? other.Definition.DisplayName : other.Instance.Name,
-                    Value: other.Instance.Uid));
             void WriteUid(string value) => field.Write(data, QuoteLogicString(value));
-            OpenLogicPicker(marker, "Select a map prop", choices, WriteUid, submit: value =>
+            void SubmitUid(string value)
             {
                 if (value[0] is '"' or '@' or '$') field.Write(data, value);
                 else WriteUid(value);
-            });
+            }
+            if (AdvancedLogicGameOperations.NormalizeOperation(definition.Kind, advanced.operation) == "NPCBYUID")
+            {
+                MapNpcUid.ClearCopiedUids(editor);
+                var npcs = new Dictionary<string, LevelPartGame>();
+                foreach (Transform child in editor.transform)
+                {
+                    var component = child.GetComponent<LevelPartGame>();
+                    if (component == null || !child.gameObject.activeSelf || component.part is not { } part || !MapNpcUid.IsNpc(part))
+                        continue;
+                    npcs.Add(MapNpcUid.Read(part) ?? child.GetInstanceID().ToString(), component);
+                }
+                OpenLogicPicker(marker, "Select a map NPC", npcs.Select(entry =>
+                {
+                    var npc = entry.Value;
+                    var position = npc.transform.position;
+                    return ($"{npc.fullName} ({position.x:0.##}, {position.y:0.##})", entry.Key);
+                }), value =>
+                {
+                    var npc = npcs[value];
+                    if (npc != null) WriteUid(MapNpcUid.Assign(npc.part, LevelEditorReplication.ObjectId(npc)));
+                }, submit: SubmitUid);
+                return;
+            }
+            var choices = markers.Where(other => other != null && other != marker && other.Definition != null)
+                .Select(other => (Name: string.IsNullOrEmpty(other.Instance.Name) ? other.Definition.DisplayName : other.Instance.Name,
+                    Value: other.Instance.Uid));
+            OpenLogicPicker(marker, "Select a map prop", choices, WriteUid, submit: SubmitUid);
             return;
         }
         OpenReferencePicker(marker, field, value => field.Write(data, value));
