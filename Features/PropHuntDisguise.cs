@@ -18,6 +18,7 @@ internal sealed class PropHuntDisguise : MonoBehaviour
     private RigidbodyType2D playerBodyType;
     private float lastInputAt, playerFeetOffset, gravityUntil;
     private bool playerSimulated;
+    private bool IsRagdollPallet => body.controlState != BodyScript.RagdollState.FullControl && prop is "Pallet" or "HalfPallet" or "PalletSplit" or "WheelPallet";
     internal bool Physical { get; private set; }
     internal PlayerSnapshotPose? SnapshotPose => visual == null ? null : new PlayerSnapshotPose(visual.transform.position.x, visual.transform.position.y, visual.transform.eulerAngles.z);
     internal ushort Peer;
@@ -122,7 +123,7 @@ internal sealed class PropHuntDisguise : MonoBehaviour
         {
             PrepareInput();
             
-            if (body.isAlive && Time.unscaledTime - lastInputAt >= 0.5f) 
+            if (IsRagdollPallet || Time.unscaledTime - lastInputAt >= 0.5f)
                 SetPhysical(true);
             
             if (Physical) 
@@ -190,6 +191,17 @@ internal sealed class PropHuntDisguise : MonoBehaviour
             return;
         }
         var start = physics.position;
+        if (IsRagdollPallet)
+        {
+            var supportHeight = body.transform.position.y;
+            if (body.mainTorso != null) supportHeight = Mathf.Max(supportHeight, body.mainTorso.position.y);
+
+            var bottom = start.y;
+            foreach (var hitbox in hitboxes)
+                bottom = Mathf.Min(bottom, hitbox.bounds.min.y);
+
+            position.y = Mathf.Max(position.y, supportHeight + (start.y - bottom) + 0.02f);
+        }
         var delta = (Vector2)position - start;
         var distance = delta.magnitude;
         var direction = distance > 0.0001f ? delta / distance : Vector2.zero;
@@ -243,7 +255,7 @@ internal sealed class PropHuntDisguise : MonoBehaviour
                  (pair.Key == "MoveUp" || pair.Key == "MoveDown" || pair.Key == "MoveLeft" || pair.Key == "MoveRight" || pair.Key == "Jump") && Input.GetKey(pair.Value))));
         if (!moving && player?.levit?.currentlyLevitating == null) return;
         lastInputAt = Time.unscaledTime;
-        if (Time.unscaledTime >= gravityUntil) SetPhysical(false);
+        if (!IsRagdollPallet && Time.unscaledTime >= gravityUntil) SetPhysical(false);
     }
 
     internal bool ApplyGravity(Vector2 point, Vector2 localPoint)
@@ -272,6 +284,8 @@ internal sealed class PropHuntDisguise : MonoBehaviour
     private void SetPhysical(bool enabled)
     {
         if (Physical == enabled || physics == null || body == null) return;
+        if (enabled && IsRagdollPallet)
+            MoveVisual(body.transform.position + Vector3.up * FeetOffset(body), 0f);
         Physical = enabled;
         if (enabled)
         {
