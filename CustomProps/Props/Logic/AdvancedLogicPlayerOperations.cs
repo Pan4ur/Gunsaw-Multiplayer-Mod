@@ -49,4 +49,7 @@ internal static class AdvancedLogicPlayerOperations
     ];
 
     internal static Definition For(AdvancedPlayerOperation operation) => Definitions[(int)operation - 1];
+
+    internal static bool RequiresLivingBody(AdvancedPlayerOperation operation, string? modifier) =>
+        For(operation).NeedsLivingBody && (operation != AdvancedPlayerOperation.SetModifier || !string.Equals(modifier, nameof(AdvancedPlayerModifier.InputEnabled), StringComparison.OrdinalIgnoreCase));
 }

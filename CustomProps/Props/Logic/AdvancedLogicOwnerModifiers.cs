@@ -24,7 +24,12 @@ internal static class AdvancedLogicOwnerModifiers
             RestoreMovement();
             ApplyToNewBody(body);
         }
-        if (modifier == AdvancedPlayerModifier.InputEnabled && value == 0) StopInput(body);
+        if (modifier == AdvancedPlayerModifier.InputEnabled && value == 0)
+        {
+            StopInput(body);
+            if (!body.isAlive && PlayerScript.player?.bodyScript == body)
+                MultiplayerTimeControl.ClearSlowdown(ScreenFXManager.main);
+        }
     }
 
     internal static void StopInput(BodyScript body)

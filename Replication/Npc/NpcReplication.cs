@@ -452,7 +452,7 @@ internal sealed class NpcReplication : MonoBehaviour
     {
         foreach (var body in hostNpcs.Values)
         {
-            if (body == null || !body.gameObject.activeInHierarchy || !LoadDistanceSystem.IsNpcNearAnyPlayer(body))
+            if (body == null || !body.gameObject.activeInHierarchy || (!LoadDistanceSystem.IsNpcNearAnyPlayer(body) && !AdvancedLogicNpcMovement.IsGuided(body)))
                 continue;
             var layout = HostLayout(body);
             IsEvaluatingAuthoritativePose = true;
@@ -541,7 +541,8 @@ internal sealed class NpcReplication : MonoBehaviour
             liveIds.Add(pair.Key);
             var body = pair.Value.rb;
             var properties = body == null ? null : WorldReplication.Instance?.bodies.MapPropertiesFor(body);
-            if (properties == null && !LoadDistanceSystem.IsNpcNearAnyPlayer(pair.Value)) continue;
+            if (properties == null && !LoadDistanceSystem.IsNpcNearAnyPlayer(pair.Value) &&
+                !AdvancedLogicNpcMovement.IsGuided(pair.Value)) continue;
             NpcStateScratch scratch;
             if (!stateScratch.TryGetValue(pair.Key, out scratch))
             {

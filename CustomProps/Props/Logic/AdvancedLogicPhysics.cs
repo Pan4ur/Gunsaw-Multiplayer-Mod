@@ -539,6 +539,14 @@ internal sealed partial class AdvancedLogicUnityWorld
             throw new InvalidOperationException("The host does not currently control this NPC.");
         if (!body.isAlive)
             throw new InvalidOperationException("NPC action requires a living body.");
+        if (operation == "SETFACINGDIRECTION")
+        {
+            var direction = argument.Number;
+            if (direction is not (-1 or 1))
+                throw new InvalidOperationException("Facing direction must be -1 (left) or 1 (right).");
+            if (body.isRight != (direction > 0)) body.SwitchDir(true);
+            return;
+        }
         if (operation == "SETTEAM")
         {
             var team = argument.String;
@@ -587,10 +595,12 @@ internal sealed partial class AdvancedLogicUnityWorld
                 ai.alerted = argument.Boolean;
                 break;
             case "MOVETO":
+            case "MOVETOWITHAI":
             case "STOPMOVING":
-                var location = operation == "MOVETO" ? argument.Vector : (Vector2)body.transform.position;
+                var location = operation == "STOPMOVING" ? (Vector2)body.transform.position : argument.Vector;
                 RequireVector(location, 100000);
-                (movement ?? body.gameObject.AddComponent<AdvancedLogicNpcMovement>()).Move(ai, location.x);
+                (movement ?? body.gameObject.AddComponent<AdvancedLogicNpcMovement>())
+                    .Move(ai, location.x, keepAi: operation == "MOVETOWITHAI");
                 break;
         }
     }

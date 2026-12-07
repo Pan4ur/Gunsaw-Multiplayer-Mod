@@ -23,6 +23,7 @@ internal sealed class NpcSpawnerData
     public int activationId;
     public int mode;
     public string team = "badguys";
+    public bool disableIdleMovement;
 }
 
 
@@ -75,7 +76,8 @@ internal sealed class NpcSpawnerPropDefinition : CustomPropDefinition<NpcSpawner
                         "Limit count", value => value.aliveLimit, (value, number) => value.aliveLimit = number, 0
                     ),
                     IntegerChoice("Mode / Team", "0 off / 1 on / 2 on enable", value => value.mode, (value, number) => value.mode = Mathf.Clamp(number, 0, 2), "Off until activated", "On initially", "Spawn once per activation"),
-                    Text("Team", "NPC team", value => value.team, (value, text) => value.team = text)
+                    Text("Team", "NPC team", value => value.team, (value, text) => value.team = text),
+                    IntegerChoice("Idle movement", "Controls movement when the NPC has no target", value => value.disableIdleMovement ? 1 : 0, (value, number) => value.disableIdleMovement = number == 1, "Prefab default", "Stay in place")
                 };
             }
             return fields;
@@ -161,6 +163,7 @@ internal sealed class NpcSpawnerRuntime : MonoBehaviour, IActivationIdReceiver
             return null;
         }
         body.team = string.IsNullOrWhiteSpace(data.team) ? "badguys" : data.team.Trim();
+        if (data.disableIdleMovement && body.GetComponentInParent<AIScript>() is { } ai) ai.moveIdle = false;
         StartCoroutine(ConfigureWeapon(body));
         return body;
     }

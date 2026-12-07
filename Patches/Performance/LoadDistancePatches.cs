@@ -20,7 +20,9 @@ internal static class MultiplayerNpcBodyFixedUpdateCullPatch
 {
     private static bool Prefix(BodyScript __instance)
     {
-        return LoadDistanceSystem.ShouldTickNpc(__instance);
+        if (!LoadDistanceSystem.ShouldTickNpc(__instance)) return false;
+        AdvancedLogicNpcMovement.ApplyGuidance(__instance);
+        return true;
     }
 }
 

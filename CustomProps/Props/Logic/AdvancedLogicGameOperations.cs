@@ -135,7 +135,9 @@ internal static class AdvancedLogicGameOperations
             Action("SetTarget", [npc, new("Target", body.Expected, null)]), Action("ClearTarget", [npc]),
             Action("SetAIEnabled", [npc, new("AI enabled", Type.Boolean)]), Action("SetTeam", [npc, team]),
             Action("SetAggression", [npc, new("Aggressive", Type.Boolean)]), Action("MoveTo", [npc, position]),
-            Action("StopMoving", [npc]), Action("SetWeapon", [npc, new("Weapon", Type.String)])
+            Action("MoveToWithAI", [npc, position]),
+            Action("StopMoving", [npc]), Action("SetWeapon", [npc, new("Weapon", Type.String)]),
+            Action("SetFacingDirection", [npc, new("Direction (-1 left, 1 right)", Type.Float)])
         ]),
         [Kind.EntityAction] = new(2, 6, true,
         [

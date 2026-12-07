@@ -719,6 +719,11 @@ internal static class MultiplayerTimeControl
     internal static void SuppressTimeSlowdown(ScreenFXManager screen)
     {
         if (!MultiplayerSession.IsInLobby) return;
+        ClearSlowdown(screen);
+    }
+
+    internal static void ClearSlowdown(ScreenFXManager screen)
+    {
         if (screen != null)
         {
             screen.slowmoTime = 0f;
@@ -1644,6 +1649,12 @@ internal static class MultiplayerNpcTargetPatch
         NetworkAvatarManager.PrepareNpcTarget(__instance);
         return true;
     }
+}
+
+[HarmonyPatch(typeof(BodyScript), nameof(BodyScript.SwitchDir))]
+internal static class AdvancedLogicNpcGuidanceFacingPatch
+{
+    private static bool Prefix(BodyScript __instance) => AdvancedLogicNpcMovement.CanTurn(__instance);
 }
 
 [HarmonyPatch(typeof(AIScript), "Update")]

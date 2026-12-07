@@ -102,12 +102,12 @@ internal static class LoadDistanceSystem
 
     internal static bool ShouldSendNpcLimbPose(BodyScript body)
     {
-        return body != null && IsNearAnyPlayer(body.transform.position, NpcPoseDistanceSqr);
+        return body != null && (AdvancedLogicNpcMovement.IsGuided(body) ||  IsNearAnyPlayer(body.transform.position, NpcPoseDistanceSqr));
     }
 
     internal static bool ShouldTickNpcTails(BodyScript body)
     {
-        return body != null && IsNearAnyPlayer(body.transform.position, NpcPoseDistanceSqr);
+        return ShouldSendNpcLimbPose(body);
     }
 
     internal static bool IsNpcNearLocalPlayer(Vector2 position)
@@ -209,8 +209,10 @@ internal static class LoadDistanceSystem
     {
         if (body == null || !IsHostSimulationActive() || body.isPlayer ||
             body.GetComponentInParent<NetworkReplica>() != null) return;
-        var tick = IsNearAnyPlayer(body.transform.position);
-        npcNearPlayerStates[body] = tick;
+        var near = IsNearAnyPlayer(body.transform.position);
+        var guided = AdvancedLogicNpcMovement.IsGuided(body);
+        var tick = near || guided;
+        npcNearPlayerStates[body] = near;
         var tickTails = tick && ShouldTickNpcTails(body);
         npcTickStates[body] = tick;
         NpcReplication.GetSimulationComponents(body, out var aiControllers, out var simulationBodies);

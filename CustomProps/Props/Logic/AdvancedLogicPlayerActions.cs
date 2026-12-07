@@ -62,7 +62,7 @@ internal static class AdvancedLogicPlayerActions
 
     internal static AdvancedPlayerActionStatus Apply(BodyScript body, AdvancedPlayerActionPacket packet)
     {
-        if (body == null || !body.isAlive && AdvancedLogicPlayerOperations.For(packet.Operation).NeedsLivingBody)
+        if (body == null || !body.isAlive && AdvancedLogicPlayerOperations.RequiresLivingBody(packet.Operation, packet.Text))
             return AdvancedPlayerActionStatus.InvalidTarget;
         try
         {

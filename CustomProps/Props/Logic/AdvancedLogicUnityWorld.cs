@@ -459,7 +459,7 @@ internal sealed partial class AdvancedLogicUnityWorld : IAdvancedLogicWorld
         if (target.Player is not AdvancedLogicPlayerRef player || !IsValidPlayer(player))
             throw new InvalidOperationException("The action requires a current player reference.");
         var body = ResolveBody(target);
-        if (!body.isAlive && AdvancedLogicPlayerOperations.For(operation).NeedsLivingBody)
+        if (!body.isAlive && AdvancedLogicPlayerOperations.RequiresLivingBody(operation, argument.Type == AdvancedLogicType.String ? argument.String : null))
             throw new InvalidOperationException("The action requires a living player.");
 
         var number = 0f;
