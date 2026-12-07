@@ -51,7 +51,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     private BodyScript startingLoadoutAppliedBody;
     private BodyScript startingAmmoAppliedBody;
     private BodyScript pendingRespawnLoadoutBody;
-    private BodyScript pendingRespawnLoadoutSource;
+    private WeaponPreset? pendingRespawnStartingWeapon;
     private int localSpawnScene = int.MinValue;
     private Vector3 localSpawnPosition;
     private Vector3 localDeathPosition;
@@ -314,6 +314,8 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
 
     public static string ResolveCharacterPrefab(BodyScript body)
     {
+        if (NetworkAvatarUtilities.IsCustomCharacterPath(body.speciesName)) return body.speciesName;
+
         var fallback = string.IsNullOrEmpty(selectedCharacterPrefab)
             ? PlayerPrefs.GetString("charPrefab")
             : selectedCharacterPrefab;
@@ -325,6 +327,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         if (!string.IsNullOrEmpty(fallback) && !paths.Contains(fallback)) paths.Add(fallback);
         foreach (var path in paths)
         {
+            if (NetworkAvatarUtilities.IsCustomCharacterPath(path)) continue;
             var prefab = Resources.Load<GameObject>(path);
             if (prefab == null) continue;
             var prefabBody = prefab.GetComponentInChildren<BodyScript>(true);
@@ -900,13 +903,23 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
 
         var position = scriptedPosition is Vector2 destination ? (Vector3)destination : ResolveRespawnPosition(oldBody);
         var source = prefab.GetComponentInChildren<BodyScript>(true);
-        if (!changingSpecies) pendingRespawnLoadoutSource = source;
-        var avatar = Instantiate(prefab, position, Quaternion.identity);
+        if (source == null)
+        {
+            NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(prefabPath, prefab);
+            localRespawnPending = false;
+            GunsawMultiplayerPlugin.LogInfo("Could not replace player body: character body is invalid.");
+            return;
+        }
+        var baseMaxHealth = source.health * 2f;
+        var startingWeapon = source.desiredStartWep;
+        GameObject avatar;
+        try { avatar = Instantiate(prefab, position, Quaternion.identity); }
+        finally { NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(prefabPath, prefab); }
 
         foreach (var prefabPlayer in avatar.GetComponentsInChildren<PlayerScript>(true))
             DestroyImmediate(prefabPlayer);
         var newBody = avatar.GetComponentInChildren<BodyScript>();
-        if (newBody == null || source == null)
+        if (newBody == null)
         {
             Destroy(avatar);
             localRespawnPending = false;
@@ -914,8 +927,9 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
             return;
         }
 
+        if (!changingSpecies) pendingRespawnStartingWeapon = startingWeapon;
         if (changingSpecies) newBody.WakeUp();
-        LobbyHealthRule.Apply(newBody, MultiplayerSession.HealthFactor, source.health * 2f);
+        LobbyHealthRule.Apply(newBody, MultiplayerSession.HealthFactor, baseMaxHealth);
         if (!changingSpecies) ReviveRespawnBody(newBody);
         newBody.isPlayer = true;
         newBody.team = preserveInventory ? oldBody.team : "goodguys";
@@ -1029,7 +1043,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
                 else newBody.ChangeToUnarmed();
                 startingLoadoutAppliedBody = newBody;
                 startingAmmoAppliedBody = newBody;
-                pendingRespawnLoadoutSource = null;
+                pendingRespawnStartingWeapon = null;
                 forceFullInventoryUntil = Time.unscaledTime + 0.5f;
                 nextFullInventory = 0f;
             }
@@ -1311,30 +1325,30 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         if (MultiplayerSession.GunGameEnabled)
         {
             pendingRespawnLoadoutBody = null;
-            pendingRespawnLoadoutSource = null;
+            pendingRespawnStartingWeapon = null;
             startingLoadoutAppliedBody = body;
             startingAmmoAppliedBody = body;
             return;
         }
         var rule = MultiplayerSession.RespawnWeapon;
         if (string.Equals((rule ?? "").Trim(), "Default", StringComparison.OrdinalIgnoreCase))
-            ApplyDefaultLobbyLoadout(body, pendingRespawnLoadoutSource);
+            ApplyDefaultLobbyLoadout(body, pendingRespawnStartingWeapon);
         else ApplyLobbyLoadout(body, rule);
         LobbyAmmoRules.Apply(body, MultiplayerSession.RespawnAmmo);
         startingLoadoutAppliedBody = body;
         startingAmmoAppliedBody = body;
         pendingRespawnLoadoutBody = null;
-        pendingRespawnLoadoutSource = null;
+        pendingRespawnStartingWeapon = null;
         forceFullInventoryUntil = Time.unscaledTime + 0.5f;
         nextFullInventory = 0f;
         nextSnapshot = 0f;
     }
 
-    private static void ApplyDefaultLobbyLoadout(BodyScript body, BodyScript source)
+    private static void ApplyDefaultLobbyLoadout(BodyScript body, WeaponPreset? startingWeapon)
     {
         if (body == null) return;
         EnsureRespawnWeaponSlots(body);
-        var preset = body.desiredStartWep ?? (source == null ? null : source.desiredStartWep);
+        var preset = body.desiredStartWep ?? startingWeapon;
         if (preset != null && preset.slot >= 0 && preset.slot < 3)
         {
             for (var slot = 0; slot < 3; slot++)
@@ -1493,7 +1507,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         startingLoadoutAppliedBody = null;
         startingAmmoAppliedBody = null;
         pendingRespawnLoadoutBody = null;
-        pendingRespawnLoadoutSource = null;
+        pendingRespawnStartingWeapon = null;
         localSpawnScene = int.MinValue;
         livesRule = -1;
     }

@@ -425,6 +425,15 @@ internal static class NetworkAvatarUtilities
             (Color32)scarf.pointRenderer.endColor);
     }
 
+    internal static bool IsCustomCharacterPath(string? path) =>
+        path?.StartsWith("char_", StringComparison.Ordinal) == true;
+
+    internal static void ReleaseCustomCharacterTemplate(string? path, GameObject? template)
+    {
+        if (IsCustomCharacterPath(path) && template != null && template.scene.IsValid() && !template.activeSelf)
+            UnityEngine.Object.Destroy(template);
+    }
+
     internal static string CleanCloneName(string name)
     {
         const string suffix = "(Clone)";

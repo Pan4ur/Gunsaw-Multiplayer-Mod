@@ -234,6 +234,8 @@ internal class NetworkAvatarReplication : MonoBehaviour
 
         DestroyRemote();
         remoteName = sanitizedName;
+        var prefabBody = prefab.GetComponentInChildren<BodyScript>(true);
+        var baseMaxHealth = prefabBody == null ? 0f : prefabBody.health * 2f;
         GameObject avatar = null;
         var creationScope = NetworkAvatarManager.BeginRemoteAvatarCreation();
         try
@@ -247,6 +249,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
         finally
         {
             creationScope.Dispose();
+            NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(prefabPath, prefab);
         }
         remoteAvatar = avatar;
         remoteAvatarParent = avatar.transform.parent;
@@ -256,10 +259,9 @@ internal class NetworkAvatarReplication : MonoBehaviour
         InitializeSeasonalHats(avatar);
         RemoveReplicaScarfArtifacts(avatar);
         remoteBody.WakeUp();
-        var prefabBody = prefab.GetComponentInChildren<BodyScript>(true);
         remoteBody.isPlayer = true;
         SawTuner.Apply(remoteBody, prefabPath);
-        LobbyHealthRule.Apply(remoteBody, MultiplayerSession.HealthFactor, prefabBody.health * 2f);
+        LobbyHealthRule.Apply(remoteBody, MultiplayerSession.HealthFactor, baseMaxHealth);
         BlackoutRule.RegisterBody(remoteBody);
         remoteBody.dropWeapon = false;
         remoteBody.team = RemoteTeam(localBody);

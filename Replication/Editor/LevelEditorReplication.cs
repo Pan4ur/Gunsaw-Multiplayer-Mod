@@ -1307,6 +1307,7 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         var hand = prefab == null ? null : prefab.GetComponentsInChildren<SpriteRenderer>(true)
             .FirstOrDefault(renderer => renderer.name == "HandB" && renderer.sprite != null);
         sprite = hand == null ? null : hand.sprite;
+        NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(path, prefab);
         cursorPaws[character] = sprite;
         return sprite;
     }

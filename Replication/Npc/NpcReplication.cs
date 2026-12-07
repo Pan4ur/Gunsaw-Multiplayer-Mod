@@ -359,7 +359,9 @@ internal sealed class NpcReplication : MonoBehaviour
         if (!scene.isLoaded) return;
         foreach (var root in scene.GetRootGameObjects())
             foreach (var body in root.GetComponentsInChildren<BodyScript>(true))
-                if (body != null) registeredBodies.Add(body);
+                if (body != null && (body.didWakeup || body.gameObject.activeInHierarchy ||
+                    !NetworkAvatarUtilities.IsCustomCharacterPath(body.speciesName)))
+                    registeredBodies.Add(body);
     }
 
     private void ProcessPendingBodies(BodyScript localBody)

@@ -69,6 +69,7 @@ internal static class SawTuner
     {
         var prefab = Resources.Load<GameObject>(path);
         var body = prefab == null ? null : prefab.GetComponentInChildren<BodyScript>(true);
+        NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(path, prefab);
         return body;
     }
 
@@ -93,8 +94,8 @@ internal static class SawTuner
             path ??= LocalPlayerReplication.ResolveCharacterPrefab(body);
             if (!body.isPlayer)
             {
-                var prefab = Prefab(path);
-                if (prefab == null || prefab.speciesName != body.speciesName) return;
+                var species = NetworkAvatarUtilities.IsCustomCharacterPath(path) ? path : Prefab(path)?.speciesName;
+                if (species == null || species != body.speciesName) return;
             }
             state = body.gameObject.AddComponent<SawTunerBodyState>();
             state.CharacterPath = path;

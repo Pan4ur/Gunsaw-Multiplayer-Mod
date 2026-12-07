@@ -2268,16 +2268,25 @@ weapon != activeShotState.Weapon) return;
         if (string.IsNullOrEmpty(requested)) return false;
         foreach (var path in knownCharacterPrefabs)
         {
+            characterDisplayNames.TryGetValue(path, out var displayName);
+            var pathName = path.Substring(path.LastIndexOf('/') + 1);
+            if (NetworkAvatarUtilities.IsCustomCharacterPath(path))
+            {
+                if (!string.Equals(requested, displayName, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(requested, pathName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                prefabPath = path;
+                characterName = string.IsNullOrWhiteSpace(displayName) ? pathName : displayName;
+                return true;
+            }
             var prefab = Resources.Load<GameObject>(path);
             var body = prefab == null ? null : prefab.GetComponentInChildren<BodyScript>(true);
             if (body == null) continue;
             var prefabName = NetworkAvatarUtilities.CleanCloneName(prefab.name);
-            string displayName;
-            characterDisplayNames.TryGetValue(path, out displayName);
             if (!string.Equals(requested, body.characterName, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(requested, prefabName, StringComparison.OrdinalIgnoreCase) &&
                 !string.Equals(requested, displayName, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(requested, path.Substring(path.LastIndexOf('/') + 1), StringComparison.OrdinalIgnoreCase))
+                !string.Equals(requested, pathName, StringComparison.OrdinalIgnoreCase))
                 continue;
             prefabPath = path;
             characterName = string.IsNullOrWhiteSpace(displayName)
