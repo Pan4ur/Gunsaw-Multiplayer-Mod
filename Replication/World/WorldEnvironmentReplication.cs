@@ -224,7 +224,7 @@ public class WorldEnvironmentReplication
         var player = PlayerScript.player;
         var body = player == null ? null : player.bodyScript;
         UpdateZonesInVehicle(body);
-        if (body == null || !body.isAlive) return;
+        if (body == null || !body.isAlive || LogicTickService.HudCapturesInput) return;
         foreach (var pair in WorldReplication.Instance.activationZones)
         {
             var zone = pair.Value;
@@ -245,7 +245,7 @@ public class WorldEnvironmentReplication
         if (world.promptZone != null) return;
         var player = PlayerScript.player;
         var body = player == null ? null : player.bodyScript;
-        if (body == null || !body.isAlive) return;
+        if (body == null || !body.isAlive || LogicTickService.HudCapturesInput) return;
         foreach (var pair in world.buttons)
         {
             var button = pair.Value;

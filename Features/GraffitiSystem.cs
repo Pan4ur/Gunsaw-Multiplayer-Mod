@@ -114,7 +114,7 @@ internal sealed class GraffitiSystem : MonoBehaviour
             return;
         }
 
-        if (MultiplayerHud.IsTyping || Controls.IsTextInputSelected)
+        if (MultiplayerHud.IsTyping || Controls.IsTextInputSelected || LogicTickService.HudCapturesInput)
         {
             Cancel();
             return;

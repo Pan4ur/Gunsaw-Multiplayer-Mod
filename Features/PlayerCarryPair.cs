@@ -97,14 +97,14 @@ internal sealed class PlayerCarryPair
             }
             ApplyCarrierPose(local, true);
             Prompt = "Press C to stop carrying player";
-            if (Input.GetKeyDown(KeyCode.C)) RequestStop();
+            if (!LogicTickService.HudCapturesInput && Input.GetKeyDown(KeyCode.C)) RequestStop();
             return;
         }
 
         if (carrying && targetId == MultiplayerSession.LocalPeerId)
         {
             Prompt = "Press SPACE to jump off";
-            if (Input.GetKeyDown(KeyCode.Space)) RequestStop();
+            if (!LogicTickService.HudCapturesInput && Input.GetKeyDown(KeyCode.Space)) RequestStop();
             return;
         }
 

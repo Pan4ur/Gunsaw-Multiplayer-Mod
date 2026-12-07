@@ -1213,7 +1213,7 @@ internal sealed partial class AdvancedLogicRuntime
                 if (hudActions >= 16) throw new InvalidOperationException("HUD action budget reached.");
                 hudActions++;
                 World.ApplyHud(node, node.Arguments.Length == 0 ? default : Read(context, node.Arguments[0], 0),
-                    node.Arguments.Length == 0 ? default : Read(context, node.Arguments[1], 0));
+                    node.Arguments.Length < 2 ? default : Read(context, node.Arguments[1], 0));
                 break;
             case AdvancedLogicKind.Camera:
             case AdvancedLogicKind.Sound:

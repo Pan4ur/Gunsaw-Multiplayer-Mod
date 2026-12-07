@@ -134,7 +134,7 @@ internal static class AdvancedLogicCopy
             if (kind == AdvancedLogicKind.CustomInput && data.actionId >= 0 && !internalActions.ContainsKey(data.actionId))
                 internalActions.Add(data.actionId, Reserve(actions, ref nextAction));
             if (kind == AdvancedLogicKind.Hud && data.hudId >= 0
-                && string.Equals(data.operation?.Trim(), "Create", StringComparison.OrdinalIgnoreCase)
+                && AdvancedLogicGameOperations.NormalizeOperation(kind, data.operation) is "CREATE" or "OPEN UI"
                 && !internalHudIds.ContainsKey(data.hudId))
                 internalHudIds.Add(data.hudId, Reserve(hudIds, ref nextHud));
             if (data.presentationId >= 0)

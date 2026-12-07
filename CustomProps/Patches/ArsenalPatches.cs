@@ -8,5 +8,6 @@ internal static class ArsenalPausePatch
 [HarmonyPatch(typeof(PlayerScript), "FixedUpdate")]
 internal static class PaperNoteCursorPatch
 {
-    private static bool Prefix() => !PaperNoteMenu.BlocksInput;
+    private static bool Prefix(PlayerScript __instance) =>
+        !PaperNoteMenu.BlocksInput && (__instance != PlayerScript.player || !LogicTickService.HudCapturesInput);
 }

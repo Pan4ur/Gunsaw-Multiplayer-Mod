@@ -34,7 +34,7 @@ internal sealed class PaperNoteRuntime : MonoBehaviour
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
         if (body == null || !body.isAlive || (GameManager.main != null && GameManager.main.paused) ||
             MultiplayerHud.IsTyping || Controls.IsTextInputSelected || MultiplayerLobbyUi.IsOpenInGame ||
-            ArsenalMenu.IsOpen || PaperNoteMenu.BlocksInput) return default;
+            ArsenalMenu.IsOpen || PaperNoteMenu.BlocksInput || LogicTickService.HudCapturesInput) return default;
 
         var position = (Vector2)body.transform.position;
         var distance = 2.5f * 2.5f;

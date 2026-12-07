@@ -67,7 +67,7 @@ internal static class PlayerCarrySystem
             Prompt = localPair.Prompt;
             return;
         }
-        if (hadLocalPair) return;
+        if (hadLocalPair || LogicTickService.HudCapturesInput) return;
         var local = PlayerScript.player?.bodyScript;
         if (local == null || !local.isAlive) return;
         var target = FindCarryTarget(local);

@@ -237,7 +237,7 @@ internal sealed class PropHuntDisguise : MonoBehaviour
     {
         if (body == null || Peer != MultiplayerSession.LocalPeerId || visual == null) return;
         var player = PlayerScript.player;
-        var moving = !MultiplayerHud.IsTyping && !Controls.IsTextInputSelected &&
+        var moving = !MultiplayerHud.IsTyping && !Controls.IsTextInputSelected && !LogicTickService.HudCapturesInput &&
             (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.Space) ||
              (player != null && player.keys != null && player.keys.Any(pair =>
                  (pair.Key == "MoveUp" || pair.Key == "MoveDown" || pair.Key == "MoveLeft" || pair.Key == "MoveRight" || pair.Key == "Jump") && Input.GetKey(pair.Value))));

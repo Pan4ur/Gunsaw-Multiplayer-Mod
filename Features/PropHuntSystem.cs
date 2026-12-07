@@ -100,14 +100,15 @@ internal static class PropHuntSystem
                 disguise.RevealLocator(locatorUntil);
         }
         
-        if (LocatorVisible && body != null && body.isAlive && !MultiplayerHud.IsTyping && !Controls.IsTextInputSelected &&
+        if (LocatorVisible && body != null && body.isAlive && !MultiplayerHud.IsTyping && !Controls.IsTextInputSelected && !LogicTickService.HudCapturesInput &&
             !GameManager.main.paused && Input.GetKeyDown(KeyCode.J) && LocatorCooldown <= 0f)
         {
             locatorAt = Time.unscaledTime + MultiplayerSession.PropHuntLocatorCooldown;
             Request(new PropHuntPacket(PropHuntAction.Locator));
         }
 
-        if (props.ContainsKey(MultiplayerSession.LocalPeerId) && AbilitiesVisible && !MultiplayerHud.IsTyping && !Controls.IsTextInputSelected && !GameManager.main.paused)
+        if (props.ContainsKey(MultiplayerSession.LocalPeerId) && AbilitiesVisible && !MultiplayerHud.IsTyping
+            && !Controls.IsTextInputSelected && !LogicTickService.HudCapturesInput && !GameManager.main.paused)
         {
             if (Input.GetKeyDown(KeyCode.J) && !ChangePending && Time.unscaledTime >= changeAt)
             {

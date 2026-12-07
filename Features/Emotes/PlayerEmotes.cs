@@ -167,7 +167,8 @@ internal sealed class PlayerEmotes : MonoBehaviour
                                         !Application.isFocused || MultiplayerLobbyUi.IsOpenInGame || MultiplayerHud.IsTyping ||
                                         (MultiplayerHud.Instance != null && MultiplayerHud.Instance.ChatOpen) ||
                                         Controls.IsTextInputSelected || PaperNoteMenu.BlocksInput || GraffitiSystem.IsPickerOpen ||
-                                        GraffitiSystem.IsPlacementPreview || LocalPlayerReplication.IsSpectating || PropHuntSystem.BlocksInput;
+                                        GraffitiSystem.IsPlacementPreview || LocalPlayerReplication.IsSpectating || PropHuntSystem.BlocksInput ||
+                                        LogicTickService.HudCapturesInput;
 
     private bool ActionPressed()
     {

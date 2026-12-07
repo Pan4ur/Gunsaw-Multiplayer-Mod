@@ -59,7 +59,7 @@ internal sealed class AdvancedLogicInputControls
         var playing = body != null && body.isAlive && body.gameObject.scene.handle == scene;
         var paused = GameManager.main != null && GameManager.main.paused;
         var allowed = playing && !paused && Application.isFocused && !MultiplayerHud.IsTyping && !Controls.IsTextInputSelected
-            && AdvancedLogicOwnerModifiers.InputAllowed;
+            && AdvancedLogicOwnerModifiers.InputAllowed && !LogicTickService.HudCapturesInput;
         foreach (var node in inputs.Values)
         {
             var binding = GetBinding(node);

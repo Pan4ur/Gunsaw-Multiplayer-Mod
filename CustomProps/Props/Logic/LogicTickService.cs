@@ -148,6 +148,8 @@ internal sealed class LogicTickService : MonoBehaviour
     internal static bool IsLoadedMapEpoch(int epoch, int scene) => loadedMapScene == scene
         && (MultiplayerSession.IsHost || loadedMapEpoch == epoch) && MultiplayerSession.CurrentSceneEpoch == epoch;
 
+    internal static bool HudCapturesInput => instance != null && instance.advancedHud?.CapturesInput == true;
+
     internal static bool PublishAddonEvent(GunsawMultiplayer.AddonLogicOperation operation, object?[] values) =>
         CanSimulate && instance != null && instance.advanced != null
         && IsLoadedMapEpoch(MultiplayerSession.CurrentSceneEpoch, UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle)

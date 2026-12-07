@@ -24,11 +24,13 @@ internal static class AdvancedLogicOwnerModifiers
             RestoreMovement();
             ApplyToNewBody(body);
         }
-        if (modifier == AdvancedPlayerModifier.InputEnabled && value == 0)
-        {
-            body.CurrentState = BodyScript.EntityState.Idle;
-            PlayerScript.player?.levit?.UnGrab();
-        }
+        if (modifier == AdvancedPlayerModifier.InputEnabled && value == 0) StopInput(body);
+    }
+
+    internal static void StopInput(BodyScript body)
+    {
+        body.CurrentState = BodyScript.EntityState.Idle;
+        PlayerScript.player?.levit?.UnGrab();
     }
 
     internal static void ApplyToNewBody(BodyScript body)

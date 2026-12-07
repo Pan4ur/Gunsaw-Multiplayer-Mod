@@ -19,6 +19,8 @@ internal sealed class AdvancedLogicHud
     private RectTransform? canvas;
     private readonly Dictionary<int, HudView> views = new();
     private bool viewsDirty = true;
+    private bool inputRequested;
+    private BodyScript? capturedBody;
     private Vector2Int displaySize;
 
     private sealed class HudView
@@ -42,6 +44,13 @@ internal sealed class AdvancedLogicHud
     private float clickAt;
     private int scene;
     private int epoch;
+
+    private BodyScript? CaptureBody =>
+        inputRequested && LogicTickService.IsLoadedMapEpoch(epoch, scene)
+        && PlayerScript.player?.bodyScript is { isAlive: true } body && body != null
+        && body.gameObject.scene.handle == scene ? body : null;
+
+    internal bool CapturesInput => CaptureBody != null;
 
     private sealed class PeerView
     {
@@ -83,13 +92,17 @@ internal sealed class AdvancedLogicHud
         var id = node.HudId;
         elements.TryGetValue(id, out var shared);
         personal.TryGetValue(id, out var variants);
-        if (node.Operation is "CREATE" or "UPDATE")
+        var inputCapture = node.Operation is "OPEN UI" or "CLOSE UI";
+        if (inputCapture || node.Operation is "CREATE" or "UPDATE")
         {
             var owner = node.HudAudience == AdvancedHudAudience.Player ? recipient.Player : null;
             if (node.HudAudience == AdvancedHudAudience.Player && (!owner.HasValue || !world.IsValid(recipient)))
                 throw new InvalidOperationException("HUD requires a current player reference.");
             if (node.HudAudience == AdvancedHudAudience.Team && string.IsNullOrWhiteSpace(recipient.String))
                 throw new InvalidOperationException("HUD requires a team name.");
+            if (shared != null && (shared.Style.Kind == AdvancedHudKind.InputCapture) != inputCapture
+                || variants != null && variants.Values.Any(element => (element.Style.Kind == AdvancedHudKind.InputCapture) != inputCapture))
+                throw new InvalidOperationException("Use a separate HUD Element ID for Open UI and Close UI.");
             var existing = shared;
             AdvancedLogicPlayerRef? previousOwner = null;
             if (variants != null && owner is AdvancedLogicPlayerRef target && variants.TryGetValue(target, out var current))
@@ -97,7 +110,30 @@ internal sealed class AdvancedLogicHud
                 existing = current;
                 previousOwner = target;
             }
-            if (node.Operation == "CREATE")
+            if (inputCapture)
+            {
+                if (owner.HasValue ? shared != null : variants is { Count: > 0 })
+                    throw new InvalidOperationException("Use the same HUD audience for Open UI and Close UI.");
+                if (existing != null && (existing.Audience != node.HudAudience || node.HudAudience == AdvancedHudAudience.Team
+                    && !string.Equals(existing.Recipient.String, recipient.String, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("Use the same HUD audience for Open UI and Close UI.");
+                if (node.Operation == "CLOSE UI")
+                {
+                    if (owner is AdvancedLogicPlayerRef playerToClose)
+                    {
+                        variants?.Remove(playerToClose);
+                        if (variants is { Count: 0 }) personal.Remove(id);
+                    }
+                    else elements.Remove(id);
+                    return;
+                }
+                if (existing != null)
+                {
+                    SetVisibility(existing, true);
+                    return;
+                }
+            }
+            if (node.Operation is "CREATE" or "OPEN UI")
             {
                 if (existing != null || !owner.HasValue && variants is { Count: > 0 })
                     throw new InvalidOperationException("The HUD element already exists for this audience.");
@@ -115,8 +151,8 @@ internal sealed class AdvancedLogicHud
                 }
                 else throw new InvalidOperationException("The HUD element does not exist for this audience.");
             }
-            var style = node.HudStyle;
-            var text = style.Kind == AdvancedHudKind.ProgressBar || style.Kind == AdvancedHudKind.Panel ? "" : value.String;
+            var style = inputCapture ? AdvancedLogicHudStyle.InputCapture : node.HudStyle;
+            var text = style.Kind is AdvancedHudKind.ProgressBar or AdvancedHudKind.Panel or AdvancedHudKind.InputCapture ? "" : value.String;
             var progress = style.Kind == AdvancedHudKind.ProgressBar ? value.Number : 0;
             if (text.Length > AdvancedHudPacket.MaxTextLength || !(progress >= 0 && progress <= 1))
                 throw new InvalidOperationException("HUD requires text up to 256 characters and progress from 0 to 1.");
@@ -182,6 +218,7 @@ internal sealed class AdvancedLogicHud
             {
                 clientView = (epoch, session);
                 visible.Clear();
+                inputRequested = false;
                 viewsDirty = true;
                 received.Clear();
                 images.Clear();
@@ -250,6 +287,7 @@ internal sealed class AdvancedLogicHud
         viewsDirty = true;
         if (!packet.IsVisible) visible.Remove(id);
         else visible[id] = packet;
+        inputRequested = visible.Values.Any(item => item.Style.Kind == AdvancedHudKind.InputCapture);
     }
 
     private Element? FindElement(int id, AdvancedLogicPlayerRef player) =>
@@ -262,7 +300,11 @@ internal sealed class AdvancedLogicHud
 
     internal void UpdateView(AdvancedLogicRuntime runtime, Transform owner)
     {
-        var show = visible.Count != 0 && !HeadlessLobbyService.IsHeadlessMode && LogicTickService.IsLoadedMapEpoch(epoch, scene);
+        var body = CaptureBody;
+        if (body != capturedBody && body != null) AdvancedLogicOwnerModifiers.StopInput(body);
+        capturedBody = body;
+        var hasVisuals = visible.Values.Any(item => item.Style.Kind != AdvancedHudKind.InputCapture);
+        var show = hasVisuals && !HeadlessLobbyService.IsHeadlessMode && LogicTickService.IsLoadedMapEpoch(epoch, scene);
         if (canvas != null) canvas.gameObject.SetActive(show);
         if (viewsDirty)
         {
@@ -275,6 +317,7 @@ internal sealed class AdvancedLogicHud
             if (show) canvas ??= OverlayUi.Canvas(owner, "Map HUD", 110, true);
             foreach (var item in show ? visible.Values : Enumerable.Empty<AdvancedHudPacket>())
             {
+                if (item.Style.Kind == AdvancedHudKind.InputCapture) continue;
                 if (!views.TryGetValue(item.Element, out var view)) views.Add(item.Element, view = CreateView(runtime, canvas!, item));
                 else if (item.Revision != view.Packet.Revision) ApplyView(view, item);
                 view.Rect.SetAsLastSibling();
@@ -282,14 +325,16 @@ internal sealed class AdvancedLogicHud
         }
         if (!show)
         {
-            if (visible.Count == 0) viewsDirty = false;
+            if (!hasVisuals) viewsDirty = false;
             return;
         }
         var size = new Vector2Int(Screen.width, Screen.height);
         var layout = viewsDirty || displaySize != size;
         viewsDirty = false;
         displaySize = size;
-        var interactive = GameManager.main != null && GameManager.main.paused && !MultiplayerHud.IsTyping
+        var interactive = (body != null || GameManager.main != null && GameManager.main.paused)
+            && !MultiplayerHud.IsTyping && !MultiplayerLobbyUi.IsOpenInGame && !ArsenalMenu.IsOpen && !PaperNoteMenu.BlocksInput
+            && !TeamSystem.BlocksPlayerInput && !GraffitiSystem.IsPickerOpen
             && PlayerScript.player?.bodyScript is { isAlive: true };
         foreach (var view in views.Values)
         {

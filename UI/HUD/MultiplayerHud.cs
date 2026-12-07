@@ -184,7 +184,8 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         }
         if (networkStatsVisible && MultiplayerSession.IsInLobby) UpdateNetworkStatsWidget();
         else if (networkStatsObject != null) DestroyNetworkStatsWidget();
-        if (ArsenalMenu.IsOpen || PaperNoteMenu.BlocksInput || MultiplayerLobbyUi.IsOpenInGame) return;
+        if (ArsenalMenu.IsOpen || PaperNoteMenu.BlocksInput || MultiplayerLobbyUi.IsOpenInGame
+            || !chatOpen && LogicTickService.HudCapturesInput) return;
         bool chatOpenKeyDown = Input.GetKeyDown(Controls.keys[Controls.OPEN_CHAT]);
         if (!chatOpen && chatOpenKeyDown && CanOpenChat(Controls.keys[Controls.OPEN_CHAT]))
         {
@@ -238,7 +239,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
     private void LateUpdate()
     {
         if (HeadlessLobbyService.IsHeadlessMode) return;
-        UpdateChatCursor(chatOpen || MultiplayerLobbyUi.IsOpenInGame);
+        UpdateChatCursor(chatOpen || MultiplayerLobbyUi.IsOpenInGame || LogicTickService.HudCapturesInput);
         UpdateSlowmoHud();
         if (nativeUi == null) nativeUi = gameObject.GetComponent<MultiplayerHudUi>() ?? gameObject.AddComponent<MultiplayerHudUi>();
         if (replicationDebugOverlayEnabled && MultiplayerSession.IsHost)
@@ -267,7 +268,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         else if (chatCursorCaptured)
         {
             Cursor.lockState = previousCursorLock;
-            Cursor.visible = previousCursorVisible;
+            Cursor.visible = previousCursorVisible || GameManager.main != null && GameManager.main.paused;
             chatCursorCaptured = false;
         }
     }

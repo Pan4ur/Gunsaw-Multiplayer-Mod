@@ -215,7 +215,7 @@ internal static class MultiplayerPlayerSlowmoPatch
 
             return false;
         }
-        return (__instance != PlayerScript.player || AdvancedLogicOwnerModifiers.InputAllowed)
+        return (__instance != PlayerScript.player || AdvancedLogicOwnerModifiers.InputAllowed && !LogicTickService.HudCapturesInput)
             && !MultiplayerHud.IsTyping && !MultiplayerLobbyUi.IsOpenInGame && !ArsenalMenu.IsOpen && !PaperNoteMenu.BlocksInput && !TeamSystem.BlocksPlayerInput && !PropHuntSystem.BlocksInput;
     }
 
@@ -1851,7 +1851,8 @@ internal static class ClientRestartKeyPatch
     private static void Prefix(PlayerScript __instance)
     {
         if (!MultiplayerSession.IsConnected || MultiplayerSession.IsHost || __instance == null ||
-            GameManager.main == null || GameManager.main.paused || MultiplayerLobbyUi.IsOpenInGame || __instance.keys == null) return;
+            GameManager.main == null || GameManager.main.paused || MultiplayerLobbyUi.IsOpenInGame || __instance.keys == null
+            || LogicTickService.HudCapturesInput) return;
         KeyCode restartKey;
         if (!__instance.keys.TryGetValue("Restart", out restartKey) || !Input.GetKeyDown(restartKey)) return;
         LocalPlayerReplication.KillLocalPlayer(PlayerDeathCause.SelfKill);

@@ -480,12 +480,12 @@ internal sealed class AdvancedLogicNode
             if (kind == AdvancedLogicKind.HudEvent)
                 Parameters = [new("player", AdvancedLogicType.PlayerRef, data.result),
                     new("element", AdvancedLogicType.Integer, data.indexResult)];
-            else if (Operation is "CREATE" or "UPDATE")
+            else if (Operation is "CREATE" or "UPDATE" or "OPEN UI" or "CLOSE UI")
             {
                 if (!Enum.TryParse<AdvancedHudAudience>(data.hudAudience?.Trim(), true, out HudAudience)
                     || HudAudience > AdvancedHudAudience.Team)
                     throw new InvalidOperationException("HUD audience must be All, Player or Team.");
-                HudStyle = AdvancedLogicHudStyle.Parse(data);
+                if (Operation is "CREATE" or "UPDATE") HudStyle = AdvancedLogicHudStyle.Parse(data);
             }
         }
         if (kind == AdvancedLogicKind.CustomInput)

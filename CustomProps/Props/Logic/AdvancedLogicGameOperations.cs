@@ -191,7 +191,9 @@ internal static class AdvancedLogicGameOperations
         [
             Present("Create", [new("Audience target", "PlayerRef, team name or Null", null), new("Content", "Text, image ID or progress", null)]),
             Present("Update", [new("Audience target", "PlayerRef, team name or Null", null), new("Content", "Text, image ID or progress", null)]),
-            Present("Show", []), Present("Hide", []), Present("Destroy", [])
+            Present("Show", []), Present("Hide", []), Present("Destroy", []),
+            Present("Open UI", [new("Audience target", "PlayerRef, team name or Null", null)]),
+            Present("Close UI", [new("Audience target", "PlayerRef, team name or Null", null)])
         ], argumentFields: [5, 6]),
         [Kind.Sound] = new(2, -1, true,
         [
