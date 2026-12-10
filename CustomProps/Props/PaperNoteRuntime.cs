@@ -9,7 +9,7 @@ internal sealed class PaperNoteRuntime : MonoBehaviour
     internal static void Attach(LevelLoader loader)
     {
         if (HeadlessLobbyService.IsHeadlessServer || loader.level?.parts == null) return;
-        var parts = loader.level.parts.Where(part => part?.path == PaperNoteData.Path).ToArray();
+        var parts = loader.level.parts.Where(part => part?.path == PaperNoteData.Path && PaperNoteData.Read(part.team).text?.Trim() is not (null or "" or "--")).ToArray();
         if (parts.Length == 0) return;
 
         instance = loader.gameObject.AddComponent<PaperNoteRuntime>();
