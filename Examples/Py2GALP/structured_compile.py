@@ -2,9 +2,9 @@ import ast
 import re
 from collections import defaultdict, deque
 
-from .galp import PREFIX, arguments, literal, unpack_arguments
+from .galp import PREFIX, PROPERTY_TYPES, arguments, literal, unpack_arguments
 from .galp_script import ScriptCompiler
-from .map_project import field_map, is_operand
+from .map_project import READABLE_ARGUMENTS, field_map, is_operand
 from .readable_expressions import VARIABLE_CALLS, variable_method, variable_operation
 from .receiver_actions import BY_METHOD, proxy_id, receiver_call, receiver_option, receiver_proxy, receiver_spec
 from .script_operations import RANDOM_INTEGER_METHODS, value_type
@@ -62,10 +62,48 @@ class StructuredCompiler:
             return
         if kind == "loop":
             self._loop(function, data, plan)
+        elif kind == "switch":
+            self._switch(function, data, plan)
         else:
             self._port(data, "output", self._block(function.body, plan["block"], 0))
         part, payload, _, _ = self.project._node(alias)
         self.project._store(part, payload, data)
+
+    def _switch(self, function, data, plan):
+        if len(function.body) != 1 or not isinstance(function.body[0], ast.Match):
+            self.error(function, "expected one match statement")
+        node = function.body[0]
+        default = node.cases[-1]
+        if (len(node.cases) != len(plan["cases"]) + 1
+                or not isinstance(default.pattern, ast.MatchAs) or default.pattern.name is not None
+                or any(case.guard is not None for case in node.cases)):
+            self.error(node, "keep the existing case layout and the final wildcard case")
+        data["a"] = self._value(node.subject, data.get("a"))
+        records = []
+        bindings = self.result_bindings.copy()
+        for case, slot in zip(node.cases, plan["cases"]):
+            patterns = case.pattern.patterns if isinstance(case.pattern, ast.MatchOr) else [case.pattern]
+            if len(patterns) != len(slot["values"]):
+                self.error(case.pattern, "keep the existing number of alternatives in this case")
+            self.result_bindings = bindings.copy()
+            output = self._block(case.body, slot["block"], 0)
+            for pattern, old in zip(patterns, slot["values"]):
+                if isinstance(pattern, ast.MatchValue):
+                    expression = pattern.value
+                elif isinstance(pattern, ast.MatchSingleton):
+                    expression = ast.copy_location(ast.Constant(pattern.value), pattern)
+                else:
+                    self.error(pattern, "case accepts literal values")
+                value = self._compiler().compile_literal(expression)
+                if type(value) not in PROPERTY_TYPES:
+                    self.error(pattern, "unsupported case value type")
+                records.append((PROPERTY_TYPES[type(value)], output, self._value(expression, old)))
+        if len({value for _, _, value in records}) != len(records):
+            self.error(node, "match requires distinct case values")
+        if records != unpack_arguments(data.get("argumentData", "")):
+            data["argumentData"] = arguments(*records)
+        self.result_bindings = bindings
+        self._port(data, "output", self._block(default.body, plan["default"], 0))
 
     def _function_definition(self, function, data):
         args = function.args
@@ -173,7 +211,7 @@ class StructuredCompiler:
 
     def _flat_steps(self, steps):
         for step in steps:
-            if step["type"] == "sequence":
+            if step["type"] in {"sequence", "linked", "shared"}:
                 yield from self._flat_steps(step["steps"])
             else:
                 yield step
@@ -202,9 +240,50 @@ class StructuredCompiler:
         for step in steps:
             if step["type"] == "sequence":
                 grouped.append(self._write_sequence(step["sequence"], self._group_routes(step["steps"], routes)))
+            elif step["type"] == "shared":
+                members = self._group_routes(step["steps"], routes)
+                if members != [step["route"]] * len(step["steps"]):
+                    raise ValueError("the NPC query and action must keep their shared execution route")
+                grouped.append(step["route"])
+            elif step["type"] == "linked":
+                head, *tail = self._group_routes(step["steps"], routes)
+                if self._link_output(step["alias"], head, self._sequence_route(tail)):
+                    grouped.append(head)
+                else:
+                    grouped.extend([head, *tail])
             else:
                 grouped.append(next(routes))
         return grouped
+
+    def _link_output(self, alias, head, output):
+        part, payload, data, _ = self.project._node(alias)
+        if head is not None and head != data.get("input"):
+            self._port(data, "output", -1)
+            self.project._store(part, payload, data)
+            return False
+        self._port(data, "output", output)
+        self.project._store(part, payload, data)
+        return True
+
+    def _unlink_steps(self, steps):
+        for step in steps:
+            if step["type"] == "linked":
+                self._link_output(step["alias"], None, -1)
+            if step["type"] in {"linked", "sequence"}:
+                self._unlink_steps(step["steps"])
+
+    def _collapse_shared_routes(self, steps, routes):
+        for step in steps:
+            if step["type"] == "shared":
+                positions = [index for index, route in enumerate(routes) if route == step["route"]]
+                if positions:
+                    count = len(step["steps"])
+                    start = positions[0]
+                    if positions != list(range(start, start + count)):
+                        raise ValueError("keep the NPC query and action together on their shared execution route")
+                    del routes[start + 1:start + count]
+            elif step["type"] in {"linked", "sequence"}:
+                self._collapse_shared_routes(step["steps"], routes)
 
     @staticmethod
     def _state_target(target):
@@ -282,12 +361,14 @@ class StructuredCompiler:
         return data.get("input", -1)
 
     def _block(self, statements, plan, loops):
-        branches, actions = deque(), defaultdict(deque)
+        branches, loop_plans, actions = deque(), deque(), defaultdict(deque)
         steps = plan.get("steps", ())
         slots = list(self._flat_steps(steps))
         for step in slots:
             if step["type"] == "if":
                 branches.append(step)
+            elif step["type"] == "loop":
+                loop_plans.append(step)
             elif step["type"] in {"action", "capture"}:
                 actions[step["method"]].append(step["alias"])
         routes = []
@@ -296,7 +377,7 @@ class StructuredCompiler:
                 continue
             previous, self.slice_steps = self.slice_steps, []
             try:
-                route = self._step(statement, branches, actions, loops)
+                route = self._step(statement, branches, loop_plans, actions, loops)
                 if self.slice_steps:
                     route = self._compiler().prepend(self.slice_steps, route)
             finally:
@@ -306,17 +387,25 @@ class StructuredCompiler:
 
         if len(routes) == len(slots):
             routes = self._group_routes(steps, iter(routes))
+        else:
+            self._unlink_steps(steps)
+            self._collapse_shared_routes(steps, routes)
         if "sequence" in plan:
             return self._write_sequence(plan["sequence"], routes)
+        return self._sequence_route(routes)
+
+    def _sequence_route(self, routes):
         if len(routes) < 2:
             return routes[0] if routes else -1
         route = self._compiler().route()
         self.project.map.logic("Sequence", input=route, a=self._sequence_steps(routes))
         return route
 
-    def _step(self, statement, branches, actions, loops):
+    def _step(self, statement, branches, loop_plans, actions, loops):
         if isinstance(statement, ast.If):
             return self._branch(statement, branches.popleft() if branches else {}, loops)
+        if isinstance(statement, (ast.For, ast.While)) and loop_plans:
+            return self._nested_loop(statement, loop_plans.popleft(), loops)
         if isinstance(statement, ast.Return) and self.in_function:
             return self._return(statement, actions)
         if (action := self._variable_statement(statement)) is not None:
@@ -332,6 +421,26 @@ class StructuredCompiler:
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
             return self._action(statement.value, actions)
         return self._compiler().statement(statement, -1, {}, loops)
+
+    def _nested_loop(self, statement, plan, loops):
+        alias = plan["alias"]
+        part, payload, data, kind = self.project._node(alias)
+        inherited = self.result_bindings.copy()
+        if kind == "ForEach" and isinstance(statement, ast.For) and isinstance(statement.target, ast.Name):
+            data["a"] = self._value(statement.iter, data.get("a"))
+            self._bind_value(statement.target, data["result"])
+        elif kind == "Loop" and isinstance(statement, ast.While):
+            if not (isinstance(statement.test, ast.Constant) and statement.test.value is True):
+                data["operation"] = "While"
+                data["a"] = self._value(statement.test, data.get("a"))
+        else:
+            self.error(statement, "expected the existing foreach or while loop")
+        if statement.orelse:
+            self.error(statement, "loop else is unavailable")
+        self._port(data, "output", self._block(statement.body, plan["body"], loops + 1))
+        self.result_bindings = inherited
+        self.project._store(part, payload, data)
+        return data.get("input", -1)
 
     def _branch(self, node, plan, loops):
         alias = plan.get("alias")
@@ -520,6 +629,8 @@ class StructuredCompiler:
         else:
             _, _, data, kind = self.project._node(alias)
         labels = {label: field for field, label in field_map(kind, method).items()}
+        readable = {label: field for field, label in READABLE_ARGUMENTS.get(method, {}).items()}
+        labels.update(readable)
         values = {}
         keywords = self._random_integer_keywords(call, data) if random_integer else call.keywords
         for keyword in keywords:
@@ -528,7 +639,7 @@ class StructuredCompiler:
             field = labels.get(keyword.arg, keyword.arg)
             if is_operand(kind, field):
                 value = self._value(keyword.value, data.get(field))
-                values[keyword.arg] = self.raw(value)
+                values[readable.get(keyword.arg, keyword.arg)] = self.raw(value)
             else:
                 values[keyword.arg] = eval(compile(ast.Expression(keyword.value), self.filename, "eval"), self.context)
         if alias is not None:

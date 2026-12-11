@@ -59,6 +59,7 @@ class ExpressionWriter:
         self.names = {}
         self.state_names = {}
         self.fingerprints = {}
+        self.expanded = set()
         self.bindings = {}
         self.parameters = {}
 
@@ -110,6 +111,14 @@ class ExpressionWriter:
         return source
 
     def _operand(self, value, trail):
+        source = self._expand_operand(value, trail)
+        if isinstance(value, str) and re.fullmatch(r"@\d+", value):
+            name = self.values.get(int(value[1:]))
+            if name is not None and source != self.bindings.get(name, f"results.{name}"):
+                self.expanded.add(name)
+        return source
+
+    def _expand_operand(self, value, trail):
         if not isinstance(value, str):
             return self.literal_source(value)
         if re.fullmatch(r"\$[\w]+", value):

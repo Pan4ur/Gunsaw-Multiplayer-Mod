@@ -1,3 +1,4 @@
+import re
 from textwrap import indent
 
 
@@ -73,6 +74,9 @@ class StructuredCode:
             return self._step(route)
 
     def _step(self, route):
+        shared = self._shared_npc_query(route)
+        if shared is not None:
+            return shared
         alias = self._private(route)
         if alias is not None:
             kind, data = self.writer.by_alias[alias]
@@ -89,6 +93,9 @@ class StructuredCode:
                 plan, lines = child.branch(alias, data)
                 self.folded.update(child.folded | {alias})
                 return {"type": "if", **plan}, lines
+            loop = self._loop_step(alias, kind, data)
+            if loop is not None:
+                return loop
             inline = self.writer._inline_call(route, allow_result=True)
             if inline:
                 binding, source = inline
@@ -102,17 +109,93 @@ class StructuredCode:
                 self.folded.add(alias)
                 value = self.writer._operand(data.get("a", "null"))
                 return {"type": "action", "alias": alias, "method": "return"}, [f"return {value}"]
-            if self._leaf(kind, data):
-                method, source = self.writer._action_source(kind, data)
+            linked = (alias in self.visible
+                      and kind in {"Sleep", "QueryPlayers", "QueryNpcs", "QueryEntities", "EntityAction", "Random"}
+                      and type(data.get("output")) is int and data["output"] >= 0
+                      and data.get("alternate", -1) == -1 and self._private(data["output"]) in self.visible)
+            if linked or self._leaf(kind, data):
+                method, source = self.writer._action_source(kind, data, omit={"output"} if linked else ())
                 if alias not in self.visible and "\n" in source:
                     return {"type": "route"}, self.writer._invoke(route)
                 self.folded.add(alias)
                 if self._captures(kind, data) and data["result"] in self.writer.read_results:
                     target = self.writer._capture_name(alias)
                     self.bindings[alias] = target
-                    return {"type": "capture", "alias": alias, "method": method}, [f"{target} = {source}"]
-                return {"type": "action", "alias": alias, "method": method}, [source]
+                    source = f"{target} = {source}"
+                    action = {"type": "capture", "alias": alias, "method": method}
+                else:
+                    action = {"type": "action", "alias": alias, "method": method}
+                if linked:
+                    child = self._child(alias)
+                    plan, lines = child.edge(data["output"])
+                    self.folded.update(child.folded)
+                    self.bindings.update(child.bindings)
+                    steps = [{"type": "sequence", **plan}] if "sequence" in plan else plan.get("steps", ())
+                    return {"type": "linked", "alias": alias, "steps": [action, *steps]}, [source, *lines]
+                return action, [source]
         return {"type": "route"}, self.writer._invoke(route)
+
+    def _shared_npc_query(self, route):
+        if self.writer.referenced_routes[route] != 1 or route in self.writer.additional_inputs:
+            return None
+        receivers = self.writer.receivers.get(route, ())
+        if len(receivers) < 2:
+            return None
+        actions, reads = [], set()
+        for alias in receivers:
+            kind, data = self.writer.by_alias[alias]
+            if kind == "Array" and str(data.get("operation", "")).lower() == "get":
+                reads.add(alias)
+            elif (alias not in self.visible or alias in self.active | self.reserved | self.protected
+                  or not self._leaf(kind, data)):
+                return None
+            else:
+                actions.append((alias, kind, data))
+        if sorted(kind for _, kind, _ in actions) != ["NpcAction", "QueryEntities"]:
+            return None
+        (npc, _, npc_data), (query, _, query_data) = sorted(actions, key=lambda row: row[1])
+        if (str(query_data.get("operation", "")).lower() != "npcbyuid"
+                or not isinstance(query_data.get("a"), str)):
+            return None
+        target = npc_data.get("a")
+        match = re.fullmatch(r"@([0-9]{1,10})", target) if isinstance(target, str) else None
+        if match is None:
+            return None
+        item = self.writer.values.get(int(match[1]))
+        if (item not in reads or self.writer.by_alias[item][1].get("a") != f'@{query_data["result"]}'
+                or not self.writer._receiver_spec("NpcAction", npc_data)):
+            return None
+        name = self.writer._capture_name(query)
+        query_method, query_source = self.writer._action_source("QueryEntities", query_data, omit={"b", "c"})
+        self.bindings[query] = name
+        npc_method, npc_source = self.writer._action_source("NpcAction", npc_data)
+        self.folded.update({query, npc, item})
+        return {"type": "shared", "route": route, "steps": [
+            {"type": "capture", "alias": query, "method": query_method},
+            {"type": "action", "alias": npc, "method": npc_method},
+        ]}, [f"{name} = {query_source}", npc_source]
+
+    def _loop_step(self, alias, kind, data):
+        if data.get("alternate", -1) != -1:
+            return None
+        operation = str(data.get("operation", "")).lower()
+        child = self._child(alias)
+        if kind == "Loop" and operation == "forever":
+            header = "while True:"
+        elif (kind == "ForEach" and isinstance(data.get("a"), str)
+              and type(data.get("result")) is int and data["result"] >= 0
+              and all(data.get(field, -1) == -1 for field in ("indexResult", "keyResult"))):
+            source = self.writer._operand(data["a"])
+            name = self.writer.values.get(int(data["a"][1:])) if data["a"].startswith("@") and data["a"][1:].isdigit() else None
+            subject = "player" if self.writer.by_alias.get(name, ("", {}))[0] == "QueryPlayers" else "item"
+            target = self.writer._loop_target(alias, subject)
+            header = f"for {target} in {source}:"
+            child.bindings[alias] = target
+        else:
+            return None
+        body, lines = child.edge(data.get("output"))
+        self.folded.update(child.folded | {alias})
+        return {"type": "loop", "alias": alias, "body": body}, [header, *self._body(lines)]
 
     @staticmethod
     def _captures(kind, data):

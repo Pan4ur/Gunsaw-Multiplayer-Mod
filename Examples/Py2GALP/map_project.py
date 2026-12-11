@@ -87,10 +87,16 @@ ACTION_OPERAND_NAMES = {
     "set_position": {"b": "position"},
     "query_players_in_team": {"a": "team"},
 }
+READABLE_ARGUMENTS = {
+    "random_float": {"a": "minimum", "b": "maximum", "c": "seed"},
+    "entity_spawn": {"a": "template"},
+    "query_npc_by_uid": {"a": "uid"},
+}
 QUERY_METHODS = {
     ("QueryPlayers", "all_players"): "query_players",
     ("QueryPlayers", "alive_players"): "query_alive_players",
     ("QueryPlayers", "players_in_team"): "query_players_in_team",
+    ("QueryEntities", "npc_by_uid"): "query_npc_by_uid",
 }
 
 
@@ -246,8 +252,11 @@ class MapProject(_CompactOperations):
         self._seen = set()
         self.operation_methods = dict(NAMED_ACTIONS)
         self.function_ids = {}
+        self._template_nodes = []
         for alias in self.nodes:
             _, _, data, kind = self._node(alias)
+            if kind == "EntityTemplate":
+                self._template_nodes.append(alias)
             method = operation_method(kind, data.get("operation"))
             if method:
                 self.operation_methods.setdefault(method, (kind, data["operation"]))
@@ -389,6 +398,22 @@ class MapProject(_CompactOperations):
         :param fields: New field values. next_step and otherwise accept route names.
         """
         self._edit(alias, None, fields)
+
+    def entity_template(self, alias: int | str, **fields: Any) -> None:
+        """Configures an existing entity template in the map.
+
+        :param alias: Numeric template ID or the original layout name.
+        :param fields: Template fields, such as kind, prefab, and team.
+        """
+        if type(alias) is int:
+            matches = [name for name in self._template_nodes
+                       if self._node(name)[2].get("templateId") == alias]
+            if len(matches) != 1:
+                raise ValueError(f"expected exactly one entity template with ID {alias}")
+            alias = matches[0]
+            if "kind" in fields:
+                fields["operation"] = fields.pop("kind")
+        self._edit(alias, "entity_template", fields)
 
     def __getattr__(self, method) -> Any:
         if method.startswith("_"):

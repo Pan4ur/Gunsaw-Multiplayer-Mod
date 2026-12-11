@@ -4,12 +4,15 @@ import keyword
 import math
 import re
 from collections import Counter, defaultdict
+from itertools import groupby
 from pathlib import Path
 from textwrap import indent
 
 from .editor_bindings import add_editor_bindings
-from .galp import CUSTOM, MAX_ID, PREFIX, VARIABLE_SCOPES, _object, arguments, decode_map, literal, unpack_arguments, write_output
-from .map_project import EVENTS, INTERNAL, SCRIPT_CALLS, field_map, is_operand, layout_path, operation_method, snake
+from .galp import CUSTOM, MAX_ID, PREFIX, PROPERTY_TYPES, VARIABLE_SCOPES, _object, arguments
+from .galp import decode_map, literal, unpack_arguments, write_output
+from .map_project import EVENTS, INTERNAL, READABLE_ARGUMENTS, SCRIPT_CALLS
+from .map_project import field_map, is_operand, layout_path, operation_method, snake
 from .structured_codegen import StructuredCode
 from .readable_expressions import ExpressionWriter, STATE_CHANGE, VARIABLE_CALLS, state_alias, variable_method, variable_operation
 from .receiver_actions import OPTION_DEFAULTS, receiver_source, receiver_spec
@@ -345,6 +348,10 @@ class CompactWriter(ProjectWriter):
         self.initial_lines = []
         self.scoped_initials = False
         self.capture_names = {}
+        self.template_ids = Counter(
+            data["templateId"] for kind, data in self.by_alias.values()
+            if kind == "EntityTemplate" and type(data.get("templateId")) is int
+        )
         self.additional_inputs = {
             data[field] for _, data in self.by_alias.values()
             for field in ("stopInput", "resetInput") if type(data.get(field)) is int
@@ -469,7 +476,15 @@ class CompactWriter(ProjectWriter):
     def _capture_name(self, alias):
         if alias not in self.capture_names:
             kind, _ = self.by_alias[alias]
-            name = "players" if kind == "QueryPlayers" else f"{alias}_result"
+            name = {"QueryPlayers": "players", "QueryEntities": "npcs" if
+                    self.by_alias[alias][1].get("operation") == "NpcByUID" else f"{alias}_result",
+                    "Random": "angle" if "angle" in alias else "random_value",
+                    "EntityAction": "entity"}.get(kind, f"{alias}_result")
+            self.capture_names[alias] = _unique(name, self.used)
+        return self.capture_names[alias]
+
+    def _loop_target(self, alias, name):
+        if alias not in self.capture_names:
             self.capture_names[alias] = _unique(name, self.used)
         return self.capture_names[alias]
 
@@ -670,6 +685,13 @@ class CompactWriter(ProjectWriter):
         if specialized:
             omit.add("operation")
         fields = self._fields(kind, data, omit, runtime=True, method=method)
+        if kind == "QueryPlayers" and str(data.get("operation", "")).lower() in {"allplayers", "aliveplayers"}:
+            fields = [(name, value) for name, value in fields if name != "arg1" or value != "''"]
+        if method in READABLE_ARGUMENTS:
+            names = field_map(kind, method)
+            renamed = {names[field]: name for field, name in READABLE_ARGUMENTS[method].items()}
+            fields = [(renamed.get(name, name), value) for name, value in fields
+                      if not (renamed.get(name) == "seed" and value == "None")]
         return method, _format_call(f"game.{method}", fields)
 
     def _node(self, alias, kind, data):
@@ -720,6 +742,12 @@ class CompactWriter(ProjectWriter):
         if kind == "Variable" and data.get("scope", "Map") == "Map":
             fields = self._fields(kind, data, {"a", "scope", "operation"})
             return _format_call("game.variable", fields, [repr(alias)])
+        if kind == "EntityTemplate" and "kind" not in data:
+            template = data.get("templateId")
+            if type(template) is int and 0 <= template <= MAX_ID and self.template_ids[template] == 1:
+                fields = [("kind" if name == "operation" else name, value)
+                          for name, value in self._fields(kind, data, {"templateId"})]
+                return _format_call("game.entity_template", fields, [str(template)])
         loop = str(data.get("operation", "")).lower()
         if (kind not in EVENTS | {"Sequence", "Branch"} and not (kind == "Loop" and loop in {"for", "while"})):
             method = operation_method(kind, data.get("operation"))
@@ -784,6 +812,12 @@ class CompactWriter(ProjectWriter):
                 plan, body = code.branch(alias, data)
                 structure = {"kind": "branch", "branch": plan}
                 omit = {"a", "output", "alternate"}
+            elif kind == "Switch" and isinstance(data.get("a"), str):
+                result = self._switch_source(code, data)
+                if result is None:
+                    continue
+                structure, body = result
+                omit = {"a", "output", "argumentData"}
             elif kind == "Loop" and isinstance(data.get("a"), str):
                 mode = str(data.get("operation", "")).lower()
                 bounds = data["a"].split(",")
@@ -809,6 +843,32 @@ class CompactWriter(ProjectWriter):
                                                          parameters=parameters, returns=returns)
         return folded
 
+    def _switch_source(self, code, data):
+        try:
+            records = unpack_arguments(data.get("argumentData", ""))
+            values = [json.loads(value) for _, _, value in records]
+            if not records or any(PROPERTY_TYPES.get(type(value)) != kind
+                                  for value, (kind, _, _) in zip(values, records)):
+                return None
+            for value in values:
+                literal(value)
+        except (ValueError, TypeError):
+            return None
+        lines = [f"match {self._operand(data['a'])}:"]
+        cases = []
+        bindings = code.bindings.copy()
+        for route, group in groupby(zip(values, records), key=lambda row: row[1][1]):
+            rows = list(group)
+            choices = " | ".join(repr(value) for value, _ in rows)
+            code.bindings = bindings.copy()
+            plan, body = code.edge(route)
+            lines.extend([f"    case {choices}:", *indent("\n".join(body), "        ").splitlines()])
+            cases.append({"block": plan, "values": [record[2] for _, record in rows]})
+        code.bindings = bindings
+        default, body = code.edge(data.get("output"))
+        lines.extend(["    case _:", *indent("\n".join(body), "        ").splitlines()])
+        return {"kind": "switch", "cases": cases, "default": default}, lines
+
     def generate(self):
         visible = self._visible()
         folded = self._structure(visible)
@@ -825,6 +885,16 @@ class CompactWriter(ProjectWriter):
                     if inline:
                         folded.add(inline[0][1])
         visible.difference_update(folded)
+        for alias in sorted(visible):
+            kind, data = self.by_alias[alias]
+            for field in "abc":
+                value = data.get(field)
+                if isinstance(value, str) and value.startswith("@") and is_operand(kind, field):
+                    self.expressions.render(value)
+        visible.difference_update(
+            alias for alias in self.expressions.expanded if alias not in self.executable_aliases
+            and self.by_alias[alias][0] not in EVENTS | {"Variable", "Function"}
+        )
         declarations = self._declare_initials(visible)
         self.groups = {section: [node for node in nodes if node[0] in visible and node[0] not in declarations]
                        for section, nodes in self.groups.items()}

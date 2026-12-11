@@ -12368,6 +12368,21 @@ class _CompactOperations:
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#finding-objects>`_
         """
         ...
+    def query_npc_by_uid(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> list[NpcRef]:
+        """Finds NPCs by map UID and returns an array of matches.
+
+        :param alias: Source node name when configuring the map. Inside @game.control, supply the fields directly.
+        :param next_step: Name of the continuation route if the prop has that output.
+        :param otherwise: Name of the alternate route if the prop has that output.
+        :param fields: ``arg1`` — Persistent UID of the map object.
+        :returns: Array of NpcRef values.
+
+        Availability in an imported script depends on the map layout.
+
+        Gunsaw prop — Query Entities and Props, operation ``NpcByUID``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#finding-objects>`_
+        """
+        ...
     def query_players(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> list[PlayerRef]:
         """Collects references to all players in the session.
 
