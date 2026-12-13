@@ -36,6 +36,7 @@ internal static class AdvancedLogicEditorPlayTestPatch
 [HarmonyPatch(typeof(LevelEditor), "LoadLevel")]
 internal static class CustomPropEditorLoadPatch
 {
+    [HarmonyAfter(CustomPropEditorController.GPECCGuid)]
     private static void Prefix(LevelEditor __instance, bool __runOriginal)
     {
         if (!__runOriginal || !LevelEditorReplication.CanEdit) return;
@@ -107,6 +108,7 @@ internal static class CustomPropEditorSavePatch
         MapNpcUid.ClearCopiedUids(__instance);
     }
 
+    [HarmonyBefore(CustomPropEditorController.GPECCGuid)]
     private static void Postfix(LevelEditor __instance, bool __0, ref string __result)
     {
         __result = CustomPropEditorController.WriteLevel(__instance, __result);

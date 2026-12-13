@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using BepInEx.Bootstrap;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
@@ -9,7 +10,21 @@ using UnityEngine.UI;
 
 internal sealed partial class CustomPropEditorController : MonoBehaviour
 {
+    internal const string GPECCGuid = "ru.org.grompe.GunsawCustomChar";
     private const string RootPath = "MP/CustomProp";
+
+    [Serializable]
+    private sealed class CustomCharacterLevel
+    {
+        public CustomCharacterPart?[]? parts = null;
+    }
+
+    [Serializable]
+    private sealed class CustomCharacterPart
+    {
+        public string? customPath = null;
+    }
+
     private static readonly FieldInfo loadStringField = AccessTools.Field(typeof(LevelEditor), "loadString");
     private static readonly FieldInfo selectedField = AccessTools.Field(typeof(LevelEditor), "currentlySelected");
     private static readonly List<CustomPropInstance> runtimeInstances = [];
@@ -91,7 +106,7 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         ToggleableLampSystem.PrepareRuntime(runtimeSourceJson);
         runtimeInstances.AddRange(ReadInstances(runtimeSourceJson));
         if (loader != null) MapGameRules.Load(loader.gameObject.scene.handle, runtimeInstances);
-        var cleaned = RemoveCustomParts(runtimeSourceJson);
+        var cleaned = RemoveCustomParts(runtimeSourceJson, Chainloader.PluginInfos.ContainsKey(GPECCGuid));
         if (SceneLoader.main != null) SceneLoader.main.levelEditString = cleaned;
         if (loader != null) loader.levelCode = cleaned;
     }
@@ -230,16 +245,30 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
         };
     }
 
-    private static string RemoveCustomParts(string json)
+    private static string RemoveCustomParts(string json, bool restoreCustomCharacterPaths = false)
     {
-        Level level;
+        Level? level;
         try { level = JsonUtility.FromJson<Level>(json); }
         catch { return json; }
-        if (level == null || level.parts == null) return json;
+        if (level?.parts == null) return json;
+
+        CustomCharacterPart?[]? characterParts = null;
+        if (restoreCustomCharacterPaths)
+        {
+            try { characterParts = JsonUtility.FromJson<CustomCharacterLevel>(json)?.parts; }
+            catch { }
+        }
 
         var parts = new List<LevelPart>();
-        foreach (var part in level.parts)
-            if (part != null && part.path != RootPath) parts.Add(part);
+        for (var index = 0; index < level.parts.Length; index++)
+        {
+            var part = level.parts[index];
+            if (part == null || part.path == RootPath) continue;
+            if (part.path == "Enemies/BaseEnemy" && characterParts?.Length == level.parts.Length &&
+                characterParts[index]?.customPath is { } path && NetworkAvatarUtilities.IsCustomCharacterPath(path))
+                part.path = path;
+            parts.Add(part);
+        }
         level.parts = parts.ToArray();
         return JsonUtility.ToJson(level);
     }

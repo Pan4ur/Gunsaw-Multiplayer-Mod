@@ -541,8 +541,15 @@ internal sealed class LevelEditorReplication : MonoBehaviour
                     return false;
             }
             
-            else if (Resources.Load<GameObject>("Editor/" + change.Part.path) == null) 
-                return false;
+            else
+            {
+                var path = change.Part.path;
+                var prefab = Resources.Load<GameObject>("Editor/" + path);
+                if (prefab == null) 
+                    return false;
+                
+                NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(path, prefab);
+            }
         }
         return true;
     }
@@ -734,7 +741,8 @@ internal sealed class LevelEditorReplication : MonoBehaviour
                         if (prefab == null) 
                             throw new InvalidDataException("Missing editor prefab: " + change.Part.path);
                      
-                        component = Instantiate(prefab, editor!.transform).GetComponent<LevelPartGame>();
+                        try { component = Instantiate(prefab, editor!.transform).GetComponent<LevelPartGame>(); }
+                        finally { NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(change.Part.path, prefab); }
                     }
               
                     component.part = CopyPart(change.Part);
@@ -756,6 +764,8 @@ internal sealed class LevelEditorReplication : MonoBehaviour
                     }
                 }
                 component.transform.localScale = change.Scale;
+                if (!component.gameObject.activeSelf && NetworkAvatarUtilities.IsCustomCharacterPath(change.Part.path))
+                    component.gameObject.SetActive(true);
                 objects[change.Id] = component;
             }
         
