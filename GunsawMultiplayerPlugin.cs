@@ -37,8 +37,10 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     internal bool firstBoot;
     private ConfigEntry<string> savedPlayerName;
     private ConfigEntry<string> savedLobbyName;
+    private ConfigEntry<bool>? winterDecorations;
     private ConfigEntry<bool>? allowMapGameRules;
     private ConfigEntry<string>? mapChangeTargets;
+    internal bool WinterDecorationsEnabled => winterDecorations?.Value == true;
     internal bool AllowsMapGameRules => allowMapGameRules?.Value == true;
     private readonly List<Func<bool>> lobbySettingSavers = [];
     private readonly List<LobbyPreset> lobbyPresets = [];
@@ -109,6 +111,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         lobbyServerAddress = DisplayServerAddress(masterUrl.Value);
         savedPlayerName = Config.Bind("Lobby", "PlayerName", playerName, "Name shown to other players.");
         savedLobbyName = Config.Bind("Lobby", "LobbyName", lobbyName, "Default name for new lobbies.");
+        winterDecorations = Config.Bind("Lobby", "WinterDecorations", true, "Show seasonal lobby decorations.");
         allowMapGameRules = Config.Bind("Lobby", "AllowMapGameRules", false, "Allow custom maps to override gameplay rules for the current map.");
         mapChangeTargets = Config.Bind("Lobby", "MapChangeTargets", "", "Local map names, separated by semicolons, that map logic can load.");
         lobbySettingSavers.AddRange(LobbySettingsSchema.BindConfig(Config, () => lobbySettings));

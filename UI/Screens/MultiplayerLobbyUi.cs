@@ -10,6 +10,8 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
     private GunsawMultiplayerPlugin plugin;
     private GameObject root;
     private GameObject panel;
+    private GameObject? winterDecorations;
+    private readonly CanvasRenderer?[] winterLights = new CanvasRenderer?[3];
     private GameObject nativeOpenButton;
     private RectTransform window;
     private float browserPanelX;
@@ -176,6 +178,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         browserPanelX = Mathf.Lerp(browserPanelX, targetPanelX, 1f - Mathf.Exp(-12f * Time.unscaledDeltaTime));
         panelRect.anchoredPosition = new Vector2(browserPanelX, 0f);
         FitPanelToScreen();
+        UpdateWinterDecorations();
         customLevelBrowser?.Tick();
 
         SetInput(nameInput, plugin.playerName);
@@ -434,6 +437,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         window.anchorMax = Vector2.one;
         window.sizeDelta = Vector2.zero;
         panel = CreatePanel(window, Vector2.zero, new Vector2(1320f, 900f));
+        winterDecorations = null;
         var dragHeader = new GameObject("Drag header", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(LobbyHeaderDrag));
         dragHeader.transform.SetParent(panel.transform, false);
         SetRect((RectTransform)dragHeader.transform, new Vector2(0f, 417f), new Vector2(1320f, 66f));
@@ -2211,6 +2215,62 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
     }
 
     private static void SetRect(RectTransform rect, Vector2 position, Vector2 size) { rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f); rect.pivot = new Vector2(0.5f, 0.5f); rect.anchoredPosition = position; rect.sizeDelta = size; }
+
+    private void UpdateWinterDecorations()
+    {
+        var show = plugin.WinterDecorationsEnabled && DateTime.Now.Month is 12 or 1 or 2;
+        if (!show)
+        {
+            if (winterDecorations != null && winterDecorations.activeSelf)
+                winterDecorations.SetActive(false);
+            return;
+        }
+
+        if (winterDecorations == null)
+        {
+            var sprite = EmbeddedSpriteLoader.Load("GunsawMultiplayer.Assets.UI.lobby-winter.png", 16f, new Vector2(0.5f, 0.5f));
+            if (sprite == null) return;
+
+            winterDecorations = new GameObject("Winter decorations", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            var image = winterDecorations.GetComponent<Image>();
+            image.sprite = sprite;
+            image.raycastTarget = false;
+            var rect = image.rectTransform;
+            rect.SetParent(panel.transform, false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = rect.offsetMax = Vector2.zero;
+
+            for (var i = 0; i < winterLights.Length; i++)
+            {
+                var lights = EmbeddedSpriteLoader.Load($"GunsawMultiplayer.Assets.UI.lobby-winter-lights-{i + 1}.png", 16f, new Vector2(0.5f, 0.5f));
+                winterLights[i] = null;
+                if (lights == null) continue;
+
+                var layer = new GameObject("Garland lights", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image)).GetComponent<Image>();
+                layer.sprite = lights;
+                layer.raycastTarget = false;
+                var layerRect = layer.rectTransform;
+                layerRect.SetParent(rect, false);
+                layerRect.anchorMin = new Vector2(0f, 1f - lights.rect.height / sprite.rect.height);
+                layerRect.anchorMax = Vector2.one;
+                layerRect.offsetMin = layerRect.offsetMax = Vector2.zero;
+                winterLights[i] = layer.canvasRenderer;
+            }
+        }
+        
+        if (!winterDecorations.activeSelf)
+            winterDecorations.SetActive(true);
+
+        var cycle = Time.unscaledTime * 1.25f;
+        for (var i = 0; i < winterLights.Length; i++)
+        {
+            var renderer = winterLights[i];
+            if (renderer == null) continue;
+            var phase = cycle + i * (2f * Mathf.PI / winterLights.Length);
+            renderer.SetAlpha(0.54f + 0.46f * Mathf.Sin(phase));
+        }
+    }
 
     private void FitPanelToScreen()
     {
