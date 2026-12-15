@@ -11,7 +11,11 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
     private static readonly Regex tagRegex = new(@"<(/?)([A-Za-z][\w:-]*)[^>]*>", RegexOptions.Compiled);
     private static readonly HashSet<string> selfClosingTags = ["br", "page", "space", "sprite"];
     private static readonly Regex emojiRegex = new(@":([^:\s]*)(:?)\z", RegexOptions.Compiled);
-    private static readonly List<string> emojiNames = ["roza", "expie", "milky", "dune"];
+    private static readonly List<string> emojiNames =
+    [
+        "roza", "expie", "milky", "dune", "abomination", "albino", "baron", "chik", "chompy",
+        "crystal", "g4-a", "icke", "leapy", "orange", "shelly", "velvet", "voyager"
+    ];
     private static string savedChatDraft = "";
     private static int savedChatCaretPosition;
     private static bool savedChatWasOpen;
