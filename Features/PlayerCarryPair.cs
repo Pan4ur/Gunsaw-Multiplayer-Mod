@@ -175,8 +175,6 @@ internal sealed class PlayerCarryPair
         var remote = NetworkAvatarManager.IsRemoteAvatarBody(target);
         var anchor = (Vector2)torso.transform.position + new Vector2(0f, 0.05f);
         var delta = anchor - (Vector2)target.mainTorso.transform.position;
-        var poseRotation = Quaternion.Euler(0f, 0f, 80f);
-        var head = target.headTransform == null ? null : target.headTransform.GetComponent<Rigidbody2D>();
         foreach (var part in parts)
         {
             if (part.Body == null) continue;
@@ -184,12 +182,6 @@ internal sealed class PlayerCarryPair
             if (!remote && target.Arms != null && transform.IsChildOf(target.Arms)) continue;
             var pose = new CarryRenderPose(transform);
             pose.Position += (Vector3)delta;
-            if (!part.IsArm && !IsFreeLowerLeg(part.LimbIndex) && (!part.IsTail || part.IsTailBase))
-            {
-                var position = anchor + (Vector2)(poseRotation * part.Offset);
-                pose.Position = new Vector3(position.x, position.y, pose.Position.z);
-                pose.Rotation = Quaternion.Euler(0f, 0f, CarryPartRotation(part, 80f, head));
-            }
             renderPoses[transform] = pose;
         }
         if (target.Arms != null)
@@ -203,7 +195,7 @@ internal sealed class PlayerCarryPair
             var pose = renderPoses[transform];
             transform.SetPositionAndRotation(pose.Position, pose.Rotation);
         }
-        if (remote) ApplyRemoteArmPose(target, anchor, poseRotation, false);
+        if (remote) ApplyRemoteArmPose(target, anchor, Quaternion.Euler(0f, 0f, 80f), false);
     }
 
     internal void RestoreRenderPose()
@@ -296,20 +288,25 @@ internal sealed class PlayerCarryPair
         var carrierTorso = carrier.mainTorso != null ? carrier.mainTorso : carrier.rb;
         if (carrierTorso == null) return;
         var anchor = (Vector2) carrierTorso.transform.position + new Vector2(0f, 0.05f);
+        var delta = anchor - target.mainTorso.position;
         var rotation = 80f;
         var poseRotation = Quaternion.Euler(0f, 0f, rotation);
         var head = target.headTransform == null ? null : target.headTransform.GetComponent<Rigidbody2D>();
         var remote = NetworkAvatarManager.IsRemoteAvatarBody(target);
         foreach (var part in parts)
         {
-            if (part.Body == null) continue;
-            if (IsFreeLowerLeg(part.LimbIndex) || (part.IsTail && !part.IsTailBase)) continue;
-            if (part.IsArm) continue;
+            if (part.Body == null || part.IsArm) continue;
 
             if (!targetInterpolation.ContainsKey(part.Body))
             {
                 targetInterpolation[part.Body] = part.Body.interpolation;
                 part.Body.interpolation = RigidbodyInterpolation2D.None;
+            }
+
+            if (IsFreeLowerLeg(part.LimbIndex) || (part.IsTail && !part.IsTailBase))
+            {
+                part.Body.position += delta;
+                continue;
             }
 
             var position = anchor + (Vector2)(poseRotation * part.Offset);
