@@ -43,7 +43,11 @@ public class WorldBodyReplication
             throw new InvalidOperationException("The selected body does not expose this property.");
 
         if (properties.Scale is float scale)
+        {
             body.transform.localScale = new Vector3(scale, scale, body.transform.localScale.z);
+            if (shotCrates.TryGetValue(body, out var shotCrate) && shotCrate.Collider != null)
+                CacheShotCrate(body, shotCrate.Collider);
+        }
         if (properties.Mass is float mass)
         {
             body.useAutoMass = false;
@@ -119,6 +123,8 @@ public class WorldBodyReplication
     internal readonly Dictionary<ulong, string> idsByWire = new();
     internal readonly HashSet<Rigidbody2D> interactivePropBodies = new();
     internal readonly HashSet<Rigidbody2D> frozenFarClientProps = new();
+    private readonly Dictionary<Rigidbody2D, FrozenCrateIndex.Crate> shotCrates = new();
+    private readonly FrozenCrateIndex frozenCrates = new();
     private readonly Dictionary<Rigidbody2D, Vector2> lodPositions = new();
     internal readonly Dictionary<Rigidbody2D, WorldReplication.State> received = new();
     internal readonly Dictionary<Rigidbody2D, WorldReplication.State> authoritativeStates = new();
@@ -182,6 +188,8 @@ public class WorldBodyReplication
         var interactiveProp = classifications[body].InteractiveProp;
         if (interactiveProp) interactivePropBodies.Add(body);
         else interactivePropBodies.Remove(body);
+        if (interactiveProp && body.GetComponent<CrateScript>() != null && body.TryGetComponent<BoxCollider2D>(out var box))
+            CacheShotCrate(body, box);
         if (!MultiplayerSession.IsHost) 
             MakeClientControlled(body);
         else if (interactiveProp) 
@@ -209,6 +217,7 @@ public class WorldBodyReplication
         WorldReplication.Instance.bodyLayouts.Remove(body);
         interactivePropBodies.Remove(body);
         frozenFarClientProps.Remove(body);
+        ForgetShotCrate(body);
         lodPositions.Remove(body);
         received.Remove(body);
         authoritativeStates.Remove(body);
@@ -461,14 +470,18 @@ public class WorldBodyReplication
         {
             body.position = state.position;
             body.rotation = state.rotation;
+            if (UpdateShotCratePosition(body, state.position))
+            {
+                var worldPosition = body.transform.position;
+                body.transform.SetPositionAndRotation(new Vector3(state.position.x, state.position.y, worldPosition.z),Quaternion.Euler(0f, 0f, state.rotation));
+            }
             if (body.simulated) body.simulated = false;
             return;
         }
 
         var classification = ClassificationFor(body);
         var mechanism = classification.Mechanism && !classification.InteractiveProp && !classification.ClientPhysicsJoint;
-        float controlUntil;
-        if (!mechanism && locallyControlledUntil.TryGetValue(body, out controlUntil))
+        if (!mechanism && locallyControlledUntil.TryGetValue(body, out var controlUntil))
         {
             if (state.simulated && state.bodyType != RigidbodyType2D.Kinematic && Time.unscaledTime < controlUntil)
             {
@@ -718,6 +731,93 @@ public class WorldBodyReplication
         }
     }
 
+    private void CacheShotCrate(Rigidbody2D body, BoxCollider2D box)
+    {
+        var scale = body.transform.lossyScale;
+        var extents = box.size * 0.5f + new Vector2(Mathf.Abs(box.offset.x), Mathf.Abs(box.offset.y));
+        var radius = Vector2.Scale(extents, scale).magnitude + box.edgeRadius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y));
+        if (!shotCrates.TryGetValue(body, out var crate))
+            shotCrates[body] = crate = new FrozenCrateIndex.Crate(body, box);
+        crate.Collider = box;
+        var host = MultiplayerSession.IsHost;
+        var frozen = host ? LoadDistanceSystem.IsSimulationCulled(body) && LoadDistanceSystem.IsSimulationEnabled(body)
+            : frozenFarClientProps.Contains(body);
+        frozenCrates.Update(crate, host ? body.position : lodPositions[body], radius, frozen);
+    }
+
+    private bool UpdateShotCratePosition(Rigidbody2D body, Vector2 position)
+    {
+        if (!shotCrates.TryGetValue(body, out var crate) || crate.Position.Equals(position)) return false;
+        frozenCrates.Update(crate, position, crate.Radius, crate.Frozen);
+        return true;
+    }
+
+    internal void SetShotCrateFrozen(Rigidbody2D body, bool frozen)
+    {
+        if (!shotCrates.TryGetValue(body, out var crate)) return;
+        var position = frozen
+            ? (MultiplayerSession.IsHost ? body.position : lodPositions[body])
+            : crate.Position;
+        frozenCrates.Update(crate, position, crate.Radius, frozen);
+    }
+
+    internal void ClearShotCrates()
+    {
+        shotCrates.Clear();
+        frozenCrates.Clear();
+    }
+
+    internal void ForgetShotCrate(Rigidbody2D? body)
+    {
+        if (body is null) return;
+        SetShotCrateFrozen(body, false);
+        shotCrates.Remove(body);
+    }
+
+    internal static RaycastHit2D[] RaycastShot(Vector2 origin, Vector2 direction, float distance, int mask)
+    {
+        var world = GunsawMultiplayerPlugin.World;
+        if (world == null || world.bodies.frozenCrates.Count == 0 || !MultiplayerSession.IsInLobby)
+            return Physics2D.RaycastAll(origin, direction, distance, mask);
+
+        var bodies = world.bodies;
+        var host = MultiplayerSession.IsHost;
+        var unitDirection = direction.normalized;
+        var (crates, start, end) = bodies.frozenCrates.Candidates(origin, unitDirection, distance);
+        List<Rigidbody2D>? enabled = null;
+        try
+        {
+            for (var index = start; index < end; index++)
+            {
+                var crate = crates[index];
+                var body = crate.Body;
+                var offset = crate.Position - origin;
+                var alongRay = Mathf.Clamp(Vector2.Dot(offset, unitDirection), 0f, distance);
+                if ((offset - unitDirection * alongRay).sqrMagnitude > crate.RadiusSquared) continue;
+
+                if (!host && (bodies.authoritativeStates.TryGetValue(body, out var state)
+                    ? !state.simulated
+                    : bodies.localSettings.TryGetValue(body, out var settings) && !settings.simulated))
+                    continue;
+
+                if (body == null || body.simulated) continue;
+                var collider = crate.Collider;
+                if (collider == null || !collider.isActiveAndEnabled || (mask & (1 << collider.gameObject.layer)) == 0) continue;
+                (enabled ??= new List<Rigidbody2D>()).Add(body);
+                body.simulated = true;
+            }
+
+            if (enabled != null) Physics2D.SyncTransforms();
+            return Physics2D.RaycastAll(origin, direction, distance, mask);
+        }
+        finally
+        {
+            if (enabled != null)
+                foreach (var body in enabled)
+                    if (body != null) body.simulated = false;
+        }
+    }
+
     internal void FreezeFarClientProps()
     {
         if (MultiplayerSession.IsHost) return;
@@ -725,13 +825,18 @@ public class WorldBodyReplication
         if (!LoadDistanceSystem.TryGetLocalViewPosition(out localPosition)) return;
         foreach (var body in interactivePropBodies)
         {
-            if (body == null) continue;
+            if (body == null)
+            {
+                ForgetShotCrate(body);
+                continue;
+            }
             Vector2 position;
             float controlledUntil;
             if (locallyControlledUntil.TryGetValue(body, out controlledUntil) && Time.unscaledTime < controlledUntil)
             {
                 position = body.position;
                 lodPositions[body] = position;
+                if (frozenFarClientProps.Contains(body)) UpdateShotCratePosition(body, position);
             }
             else if (!lodPositions.TryGetValue(body, out position))
             {
@@ -742,6 +847,7 @@ public class WorldBodyReplication
             {
                 if (frozenFarClientProps.Remove(body))
                 {
+                    SetShotCrateFrozen(body, false);
                     if (authoritativeStates.TryGetValue(body, out var state))
                         ApplyAuthoritativeState(body, state);
                     else if (localSettings.TryGetValue(body, out var settings))
@@ -754,6 +860,7 @@ public class WorldBodyReplication
             }
             if (frozenFarClientProps.Add(body) || body.simulated || body.bodyType != RigidbodyType2D.Static)
             {
+                SetShotCrateFrozen(body, true);
                 if (body.velocity != Vector2.zero) body.velocity = Vector2.zero;
                 if (!Mathf.Approximately(body.angularVelocity, 0f)) body.angularVelocity = 0f;
                 if (body.bodyType != RigidbodyType2D.Static) body.bodyType = RigidbodyType2D.Static;

@@ -48,14 +48,14 @@ internal static class PropHuntShotPatch
 
     internal static RaycastHit2D[] Raycast(Vector2 origin, Vector2 direction, float distance, int mask)
     {
-        if (!PropHuntSystem.Enabled) return Physics2D.RaycastAll(origin, direction, distance, mask);
+        if (!PropHuntSystem.Enabled) return WorldBodyReplication.RaycastShot(origin, direction, distance, mask);
         var triggers = Physics2D.queriesHitTriggers;
         RaycastHit2D[] hits;
         try
         {
             Physics2D.SyncTransforms();
             Physics2D.queriesHitTriggers = true;
-            hits = Physics2D.RaycastAll(origin, direction, distance, mask);
+            hits = WorldBodyReplication.RaycastShot(origin, direction, distance, mask);
         }
         finally
         {
