@@ -3,8 +3,14 @@ import linecache
 import runpy
 import sys
 from contextlib import contextmanager
+from importlib import import_module
 from pathlib import Path
 from threading import RLock
+
+if __name__ == "__main__" and not __package__:
+    package_dir = Path(__file__).resolve().parent
+    sys.path.insert(0, str(package_dir.parent))
+    sys.exit(import_module(f"{package_dir.name}.compile_map").main())
 
 from . import galp, gunsaw, map_project
 from .galp import Map, encode_map, write_output

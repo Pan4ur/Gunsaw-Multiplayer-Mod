@@ -3,10 +3,17 @@ import json
 import keyword
 import math
 import re
+import sys
 from collections import Counter, defaultdict
+from importlib import import_module
 from itertools import groupby
 from pathlib import Path
 from textwrap import indent
+
+if __name__ == "__main__" and not __package__:
+    package_dir = Path(__file__).resolve().parent
+    sys.path.insert(0, str(package_dir.parent))
+    sys.exit(import_module(f"{package_dir.name}.decompile_map").main())
 
 from .editor_bindings import add_editor_bindings
 from .galp import CUSTOM, MAX_ID, PREFIX, PROPERTY_TYPES, VARIABLE_SCOPES, _object, arguments
@@ -306,7 +313,7 @@ class ProjectWriter:
         return "values, variables = game.values, game.vars"
 
     def _build_source(self, calls):
-        return ("from compiler.map_project import MapProject, raw\n\n\n"
+        return (f"from {__package__}.map_project import MapProject, raw\n\n\n"
                 "def build():\n    game = MapProject.load(__file__)\n"
                 f"{calls}    return game.finish()\n")
 
@@ -492,8 +499,8 @@ class CompactWriter(ProjectWriter):
         if not self.initial_lines:
             return super()._build_source(calls)
         initials = "\n".join(self.initial_lines)
-        variables = "from compiler.gunsaw import variable\n" if self.scoped_initials else ""
-        return ("from compiler.map_project import MapProject, raw\n"
+        variables = f"from {__package__}.gunsaw import variable\n" if self.scoped_initials else ""
+        return (f"from {__package__}.map_project import MapProject, raw\n"
                 f"{variables}\n"
                 f"{initials}\n\n\n"
                 "def build():\n    game = MapProject.load(__file__, globals())\n"

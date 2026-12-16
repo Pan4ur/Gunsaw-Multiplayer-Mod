@@ -62,9 +62,9 @@ def add_editor_bindings(source, layout):
     if helpers:
         names = ", ".join(sorted(helpers))
         if len(names) <= 80:
-            imports.append(f"from compiler.gunsaw import {names}\n")
+            imports.append(f"from {__package__}.gunsaw import {names}\n")
         else:
-            imports.append("from compiler.gunsaw import (\n")
+            imports.append(f"from {__package__}.gunsaw import (\n")
             imports.extend(f"    {name},\n" for name in sorted(helpers))
             imports.append(")\n")
     if routes or functions:
