@@ -88,6 +88,7 @@ ACTION_OPERAND_NAMES = {
     "query_players_in_team": {"a": "team"},
 }
 READABLE_ARGUMENTS = {
+    "timer": {"a": "seconds"},
     "random_float": {"a": "minimum", "b": "maximum", "c": "seed"},
     "entity_spawn": {"a": "template"},
     "query_npc_by_uid": {"a": "uid"},
@@ -252,6 +253,7 @@ class MapProject(_CompactOperations):
         self._seen = set()
         self.operation_methods = dict(NAMED_ACTIONS)
         self.function_ids = {}
+        self.dictionary_results = set()
         self._template_nodes = []
         for alias in self.nodes:
             _, _, data, kind = self._node(alias)
@@ -264,6 +266,9 @@ class MapProject(_CompactOperations):
                                                   (kind, data["operation"]))
             if kind == "Function" and type(data.get("functionId")) is int and data["functionId"] >= 0:
                 self.function_ids[alias] = data["functionId"]
+            if (kind == "Dictionary" and str(data.get("operation", "")).lower() in {"create", "copy"}
+                    and type(data.get("result")) is int and data["result"] >= 0):
+                self.dictionary_results.add(f"@{data['result']}")
             if (kind == "Variable" and isinstance(data.get("a"), str)
                     and str(data.get("scope") or "").strip().lower() in {"", "map"}):
                 self.map.variables[data["a"]] = data.get("operation", "")
@@ -625,6 +630,8 @@ class MapProject(_CompactOperations):
 
         from .galp_script import ScriptCompiler
 
+        dictionary_results = self.dictionary_results
+
         class ReadReferences(ast.NodeTransformer):
             def visit(self, expression):
                 if isinstance(expression, ast.expr) and ast.dump(expression, include_attributes=False) in fingerprints:
@@ -634,6 +641,11 @@ class MapProject(_CompactOperations):
                 return self._reference(attribute)
 
             def visit_Subscript(self, subscript):
+                binding = bindings.get(subscript.value.id) if isinstance(subscript.value, ast.Name) else None
+                if binding is not None and binding.value in dictionary_results:
+                    call = ast.Call(func=ast.Name(id="dict_get", ctx=ast.Load()),
+                                    args=[subscript.value, subscript.slice], keywords=[])
+                    return self.generic_visit(ast.copy_location(call, subscript))
                 return self._reference(subscript)
 
             def visit_Name(self, name):

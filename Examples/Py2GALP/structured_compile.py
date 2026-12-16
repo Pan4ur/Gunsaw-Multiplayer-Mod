@@ -63,16 +63,15 @@ class StructuredCompiler:
         if kind == "loop":
             self._loop(function, data, plan)
         elif kind == "switch":
-            self._switch(function, data, plan)
+            if len(function.body) != 1 or not isinstance(function.body[0], ast.Match):
+                self.error(function, "expected one match statement")
+            self._switch(function.body[0], data, plan, 0)
         else:
             self._port(data, "output", self._block(function.body, plan["block"], 0))
         part, payload, _, _ = self.project._node(alias)
         self.project._store(part, payload, data)
 
-    def _switch(self, function, data, plan):
-        if len(function.body) != 1 or not isinstance(function.body[0], ast.Match):
-            self.error(function, "expected one match statement")
-        node = function.body[0]
+    def _switch(self, node, data, plan, loops):
         default = node.cases[-1]
         if (len(node.cases) != len(plan["cases"]) + 1
                 or not isinstance(default.pattern, ast.MatchAs) or default.pattern.name is not None
@@ -86,7 +85,7 @@ class StructuredCompiler:
             if len(patterns) != len(slot["values"]):
                 self.error(case.pattern, "keep the existing number of alternatives in this case")
             self.result_bindings = bindings.copy()
-            output = self._block(case.body, slot["block"], 0)
+            output = self._block(case.body, slot["block"], loops)
             for pattern, old in zip(patterns, slot["values"]):
                 if isinstance(pattern, ast.MatchValue):
                     expression = pattern.value
@@ -102,8 +101,9 @@ class StructuredCompiler:
             self.error(node, "match requires distinct case values")
         if records != unpack_arguments(data.get("argumentData", "")):
             data["argumentData"] = arguments(*records)
+        self.result_bindings = bindings.copy()
+        self._port(data, "output", self._block(default.body, plan["default"], loops))
         self.result_bindings = bindings
-        self._port(data, "output", self._block(default.body, plan["default"], 0))
 
     def _function_definition(self, function, data):
         args = function.args
@@ -211,7 +211,7 @@ class StructuredCompiler:
 
     def _flat_steps(self, steps):
         for step in steps:
-            if step["type"] in {"sequence", "linked", "shared"}:
+            if step["type"] in {"sequence", "linked", "shared", "joined"}:
                 yield from self._flat_steps(step["steps"])
             else:
                 yield step
@@ -239,7 +239,10 @@ class StructuredCompiler:
         grouped = []
         for step in steps:
             if step["type"] == "sequence":
-                grouped.append(self._write_sequence(step["sequence"], self._group_routes(step["steps"], routes)))
+                members = self._group_routes(step["steps"], routes)
+                if "exit" in step:
+                    members.append(step["exit"])
+                grouped.append(self._write_sequence(step["sequence"], members))
             elif step["type"] == "shared":
                 members = self._group_routes(step["steps"], routes)
                 if members != [step["route"]] * len(step["steps"]):
@@ -247,28 +250,35 @@ class StructuredCompiler:
                 grouped.append(step["route"])
             elif step["type"] == "linked":
                 head, *tail = self._group_routes(step["steps"], routes)
-                if self._link_output(step["alias"], head, self._sequence_route(tail)):
+                if "exit" in step:
+                    tail.append(step["exit"])
+                if self._link_output(step["alias"], head, self._sequence_route(tail), step.get("ports", ("output",))):
                     grouped.append(head)
                 else:
                     grouped.extend([head, *tail])
+            elif step["type"] == "joined":
+                head, *tail = self._group_routes(step["steps"], routes)
+                if tail != [step["route"]]:
+                    raise ValueError("keep the first action after a shared branch")
+                grouped.append(head)
             else:
                 grouped.append(next(routes))
         return grouped
 
-    def _link_output(self, alias, head, output):
+    def _link_output(self, alias, head, output, ports):
         part, payload, data, _ = self.project._node(alias)
-        if head is not None and head != data.get("input"):
-            self._port(data, "output", -1)
-            self.project._store(part, payload, data)
-            return False
-        self._port(data, "output", output)
+        matches = head is None or head == data.get("input")
+        for port in ports:
+            self._port(data, port, output if matches else -1)
         self.project._store(part, payload, data)
-        return True
+        return matches
 
     def _unlink_steps(self, steps):
         for step in steps:
+            if step["type"] == "joined" or step["type"] in {"linked", "sequence"} and "exit" in step:
+                raise ValueError("keep the actions that join at the end of this branch")
             if step["type"] == "linked":
-                self._link_output(step["alias"], None, -1)
+                self._link_output(step["alias"], None, -1, step.get("ports", ("output",)))
             if step["type"] in {"linked", "sequence"}:
                 self._unlink_steps(step["steps"])
 
@@ -361,12 +371,14 @@ class StructuredCompiler:
         return data.get("input", -1)
 
     def _block(self, statements, plan, loops):
-        branches, loop_plans, actions = deque(), deque(), defaultdict(deque)
+        branches, switches, loop_plans, actions = deque(), deque(), deque(), defaultdict(deque)
         steps = plan.get("steps", ())
         slots = list(self._flat_steps(steps))
         for step in slots:
             if step["type"] == "if":
                 branches.append(step)
+            elif step["type"] == "switch":
+                switches.append(step)
             elif step["type"] == "loop":
                 loop_plans.append(step)
             elif step["type"] in {"action", "capture"}:
@@ -377,7 +389,7 @@ class StructuredCompiler:
                 continue
             previous, self.slice_steps = self.slice_steps, []
             try:
-                route = self._step(statement, branches, loop_plans, actions, loops)
+                route = self._step(statement, branches, switches, loop_plans, actions, loops)
                 if self.slice_steps:
                     route = self._compiler().prepend(self.slice_steps, route)
             finally:
@@ -390,6 +402,8 @@ class StructuredCompiler:
         else:
             self._unlink_steps(steps)
             self._collapse_shared_routes(steps, routes)
+        if "exit" in plan:
+            routes.append(plan["exit"])
         if "sequence" in plan:
             return self._write_sequence(plan["sequence"], routes)
         return self._sequence_route(routes)
@@ -401,18 +415,41 @@ class StructuredCompiler:
         self.project.map.logic("Sequence", input=route, a=self._sequence_steps(routes))
         return route
 
-    def _step(self, statement, branches, loop_plans, actions, loops):
+    def _step(self, statement, branches, switches, loop_plans, actions, loops):
         if isinstance(statement, ast.If):
             return self._branch(statement, branches.popleft() if branches else {}, loops)
+        if isinstance(statement, ast.Match) and switches:
+            plan = switches.popleft()
+            part, payload, data, _ = self.project._node(plan["alias"], "switch")
+            self._switch(statement, data, plan, loops)
+            self.project._store(part, payload, data)
+            return data.get("input", -1)
         if isinstance(statement, (ast.For, ast.While)) and loop_plans:
             return self._nested_loop(statement, loop_plans.popleft(), loops)
         if isinstance(statement, ast.Return) and self.in_function:
             return self._return(statement, actions)
+        if isinstance(statement, (ast.Break, ast.Continue)):
+            method = type(statement).__name__.lower()
+            alias = self._action_slot(method, actions)
+            if alias is not None:
+                return self.project._node(alias)[2].get("input", -1)
         if (action := self._variable_statement(statement)) is not None:
             return self._state_write(action, self._action_slot(variable_method(action[0]), actions))
         if (isinstance(statement, ast.Assign) and len(statement.targets) == 1
                 and isinstance(statement.targets[0], ast.Name)):
             value = statement.value
+            if isinstance(value, ast.Dict) and not value.keys:
+                alias = self._action_slot("dictionary_create", actions)
+                if alias is not None:
+                    self._bind_result(statement.targets[0], alias)
+                    return self.project._node(alias)[2].get("input", -1)
+            if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in CALL_OPERATIONS:
+                action = self._variable_statement(ast.Expr(value=value))
+                alias = self._action_slot(variable_method(action[0]), actions)
+                if alias is not None:
+                    route = self._state_write(action, alias)
+                    self._bind_result(statement.targets[0], alias)
+                    return route
             if self._game_method(value) or receiver_call(value):
                 return self._capture(statement, actions)
             if (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
@@ -420,17 +457,40 @@ class StructuredCompiler:
                 return self._capture_function(statement)
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
             return self._action(statement.value, actions)
+        if (isinstance(statement, ast.Assign) and len(statement.targets) == 1
+                and isinstance(statement.targets[0], ast.Subscript)):
+            alias = self._action_slot("dictionary_set", actions)
+            if alias is not None:
+                part, payload, data, _ = self.project._node(alias, "dictionary")
+                target = statement.targets[0]
+                for field, node in zip("abc", (target.value, target.slice, statement.value)):
+                    data[field] = self._value(node, data.get(field))
+                self.project._store(part, payload, data)
+                return data.get("input", -1)
         return self._compiler().statement(statement, -1, {}, loops)
 
     def _nested_loop(self, statement, plan, loops):
         alias = plan["alias"]
         part, payload, data, kind = self.project._node(alias)
         inherited = self.result_bindings.copy()
-        if kind == "ForEach" and isinstance(statement, ast.For) and isinstance(statement.target, ast.Name):
-            data["a"] = self._value(statement.iter, data.get("a"))
-            self._bind_value(statement.target, data["result"])
+        if kind == "ForEach" and isinstance(statement, ast.For):
+            source, target = statement.iter, statement.target
+            if (isinstance(target, ast.Tuple) and len(target.elts) == 2
+                    and all(isinstance(item, ast.Name) for item in target.elts)
+                    and isinstance(source, ast.Call) and isinstance(source.func, ast.Name)
+                    and source.func.id == "enumerate" and len(source.args) == 1 and not source.keywords
+                    and type(data.get("indexResult")) is int and data["indexResult"] >= 0):
+                index, target = target.elts
+                source, = source.args
+                self._bind_value(index, data["indexResult"])
+            if not isinstance(target, ast.Name):
+                self.error(statement.target, "expected a loop variable or an enumerate pair")
+            data["a"] = self._value(source, data.get("a"))
+            self._bind_value(target, data["result"])
         elif kind == "Loop" and isinstance(statement, ast.While):
-            if not (isinstance(statement.test, ast.Constant) and statement.test.value is True):
+            if str(data.get("operation", "")).lower() == "while":
+                data["a"] = self._value(statement.test, data.get("a"))
+            elif not (isinstance(statement.test, ast.Constant) and statement.test.value is True):
                 data["operation"] = "While"
                 data["a"] = self._value(statement.test, data.get("a"))
         else:
@@ -637,11 +697,12 @@ class StructuredCompiler:
             if keyword.arg is None:
                 self.error(keyword, "pass keyword arguments explicitly")
             field = labels.get(keyword.arg, keyword.arg)
+            label = readable.get(keyword.arg, keyword.arg)
             if is_operand(kind, field):
                 value = self._value(keyword.value, data.get(field))
-                values[readable.get(keyword.arg, keyword.arg)] = self.raw(value)
+                values[label] = self.raw(value)
             else:
-                values[keyword.arg] = eval(compile(ast.Expression(keyword.value), self.filename, "eval"), self.context)
+                values[label] = eval(compile(ast.Expression(keyword.value), self.filename, "eval"), self.context)
         if alias is not None:
             self.project._edit(alias, method, values)
             return data.get("input", -1)
