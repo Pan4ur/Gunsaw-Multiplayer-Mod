@@ -686,14 +686,14 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         var tunerButton = CreateButton(tunerRow, "EDIT", new Vector2(150f, 0f), new Vector2(210f, 36f));
         tunerButton.onClick.AddListener(OpenSawTuner);
         AddTooltip(tunerButton.gameObject, "SAWTUNER: Tune individual specie stats.");
-        sawTunerPlayersToggle = CreateToggle(CreateSettingsRow(settings, nameof(LobbySettings.SawTunerPlayers)), "∟ APPLY TO PLAYERS", Vector2.zero, new Vector2(520f, 40f), value => plugin.lobbySettings.SawTunerPlayers = value);
-        sawTunerNpcsToggle = CreateToggle(CreateSettingsRow(settings, nameof(LobbySettings.SawTunerNpcs)), "∟ APPLY TO NPCs", Vector2.zero, new Vector2(520f, 40f), value => plugin.lobbySettings.SawTunerNpcs = value);
+        sawTunerPlayersToggle = CreateToggle(CreateSettingsRow(settings, nameof(LobbySettings.SawTunerPlayers)), "APPLY TO PLAYERS", Vector2.zero, new Vector2(520f, 40f), value => plugin.lobbySettings.SawTunerPlayers = value);
+        sawTunerNpcsToggle = CreateToggle(CreateSettingsRow(settings, nameof(LobbySettings.SawTunerNpcs)), "APPLY TO NPCs", Vector2.zero, new Vector2(520f, 40f), value => plugin.lobbySettings.SawTunerNpcs = value);
 
         foreach (Transform row in settingsRows)
         {
             settingLabels.Add(row.name, string.Join(" ", row.GetComponentsInChildren<TMP_Text>(true)
                 .Where(text => text.name != "State" && text.GetComponentInParent<TMP_InputField>() == null).Select(text => text.text)));
-            if (LobbySettingsSchema.HasParent(row.name)
+            if ((LobbySettingsSchema.HasParent(row.name) || row.name is nameof(LobbySettings.SawTunerPlayers) or nameof(LobbySettings.SawTunerNpcs))
                 && row.name != nameof(LobbySettings.RespawnWeapon)
                 && row.name != nameof(LobbySettings.RespawnAmmo)
                 && row.name != nameof(LobbySettings.HealthFactor))
