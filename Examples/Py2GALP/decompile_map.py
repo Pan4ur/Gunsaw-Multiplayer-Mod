@@ -3,10 +3,17 @@ import json
 import keyword
 import math
 import re
+import sys
 from collections import Counter, defaultdict
+from importlib import import_module
 from itertools import groupby
 from pathlib import Path
 from textwrap import indent
+
+if __name__ == "__main__" and not __package__:
+    package_dir = Path(__file__).resolve().parent
+    sys.path.insert(0, str(package_dir.parent))
+    sys.exit(import_module(f"{package_dir.name}.decompile_map").main())
 
 from .editor_bindings import add_editor_bindings
 from .galp import CUSTOM, MAX_ID, PREFIX, PROPERTY_TYPES, VARIABLE_SCOPES, _object, arguments
@@ -97,7 +104,7 @@ class ProjectWriter:
             if data is None:
                 continue
             kind = payload["type"].removeprefix(PREFIX)
-            if not snake(kind).isidentifier() or keyword.iskeyword(snake(kind)) and kind != "Return":
+            if not snake(kind).isidentifier() or keyword.iskeyword(snake(kind)) and kind not in {"Return", "Break", "Continue"}:
                 continue
             label = str(payload.get("name") or kind)
             match = re.fullmatch(r"(\d+) +(.+)", label)
@@ -247,13 +254,12 @@ class ProjectWriter:
         ):
             count -= 1
         values = [self._operand(data[field]) if field in data else repr(defaults[field]) for field in spec.fields[:count]]
-        values.extend(f"{name}={data[field]!r}" for name, field in spec.options
-                      if data.get(field) is not None and data[field] != OPTION_DEFAULTS.get(field))
-        args = ", ".join(values)
-        return f"{target}.{spec.method}({args})"
+        options = [(name, repr(data[field])) for name, field in spec.options
+                   if data.get(field) is not None and data[field] != OPTION_DEFAULTS.get(field)]
+        return _format_call(f"{target}.{spec.method}", options, values)
 
     def _node(self, alias, kind, data):
-        if kind == "Return":
+        if kind in {"Return", "Break", "Continue"}:
             return _format_call("game.configure", self._fields(kind, data), [repr(alias)])
         if kind == "Sequence":
             steps = data.get("a", "")
@@ -306,7 +312,7 @@ class ProjectWriter:
         return "values, variables = game.values, game.vars"
 
     def _build_source(self, calls):
-        return ("from compiler.map_project import MapProject, raw\n\n\n"
+        return (f"from {__package__}.map_project import MapProject, raw\n\n\n"
                 "def build():\n    game = MapProject.load(__file__)\n"
                 f"{calls}    return game.finish()\n")
 
@@ -372,7 +378,10 @@ class CompactWriter(ProjectWriter):
             for operand in operands:
                 self.read_results.update(int(value) for value in re.findall(r"(?<!\w)@(\d+)\b", operand))
             self.referenced_routes.update(self._steps(data) if kind == "Sequence" else ())
-            self.referenced_routes.update(data[key] for key in ("output", "alternate")
+            ports = ("output",) if kind == "ModifyVariable" and data.get("output") == data.get("alternate") else (
+                "output", "alternate"
+            )
+            self.referenced_routes.update(data[key] for key in ports
                                           if type(data.get(key)) is int and data[key] >= 0)
             if kind == "Switch":
                 try:
@@ -425,7 +434,16 @@ class CompactWriter(ProjectWriter):
                 hint = next((name for name in first_actions if name), "")
                 base = f"run_{hint}" if hint else "run_actions"
             renamed[alias] = _unique(_name(base), self.used)
-        self.unnamed_sequences = set(renamed.values())
+        for alias, (kind, data) in self.by_alias.items():
+            if kind != "Timer":
+                continue
+            receivers = self.receivers.get(data.get("alternate"), ())
+            if len(receivers) != 1:
+                continue
+            callback, = receivers
+            callback_kind, _ = self.by_alias[callback]
+            if re.fullmatch(rf"{snake(callback_kind)}(?:_\d+)?", callback):
+                renamed[callback] = _unique(f"{alias}_elapsed", self.used)
         self.nodes = {renamed.get(alias, alias): index for alias, index in self.nodes.items()}
         self.groups = {
             section: [(renamed.get(alias, alias), kind, data) for alias, kind, data in rows]
@@ -443,13 +461,13 @@ class CompactWriter(ProjectWriter):
             return [int(step) for step in steps.split(",")]
         return []
 
-    def _inline_call(self, step, *, allow_result=False):
+    def _inline_call(self, step, *, allow_result=False, linked=False, joined=False):
         receivers = self.receivers.get(step, ())
-        if len(receivers) != 1 or self.referenced_routes[step] != 1:
+        if len(receivers) != 1 or not joined and self.referenced_routes[step] != 1:
             return None
         alias, = receivers
         kind, data = self.by_alias[alias]
-        if (kind != "CallFunction" or any(data.get(port, -1) != -1 for port in ("output", "alternate"))
+        if (kind != "CallFunction" or not linked and any(data.get(port, -1) != -1 for port in ("output", "alternate"))
                 or not allow_result and data.get("result", -1) != -1):
             return None
         call = self._function_source(data)
@@ -467,19 +485,22 @@ class CompactWriter(ProjectWriter):
             records = unpack_arguments(data.get("argumentData", ""))
         except (ValueError, TypeError):
             return None
-        args = ", ".join(self._operand(value) for _, _, value in records)
-        return function, f"{function}({args})"
+        return function, _format_call(function, (), (self._operand(value) for _, _, value in records))
 
     def _namespace_source(self):
         return "state, results = game.state_values, game.values"
 
     def _capture_name(self, alias):
         if alias not in self.capture_names:
-            kind, _ = self.by_alias[alias]
+            kind, data = self.by_alias[alias]
             name = {"QueryPlayers": "players", "QueryEntities": "npcs" if
-                    self.by_alias[alias][1].get("operation") == "NpcByUID" else f"{alias}_result",
+                    data.get("operation") == "NpcByUID" else f"{alias}_result",
                     "Random": "angle" if "angle" in alias else "random_value",
-                    "EntityAction": "entity"}.get(kind, f"{alias}_result")
+                    "EntityAction": "entity", "Dictionary": "data"}.get(kind, f"{alias}_result")
+            if kind == "ModifyVariable" and str(data.get("operation", "")).lower() == "compareexchange":
+                variable = self._literal_source(data.get("a"))
+                if variable.startswith(("'", '"')):
+                    name = f"{_name(json.loads(data['a']))}_changed"
             self.capture_names[alias] = _unique(name, self.used)
         return self.capture_names[alias]
 
@@ -492,8 +513,8 @@ class CompactWriter(ProjectWriter):
         if not self.initial_lines:
             return super()._build_source(calls)
         initials = "\n".join(self.initial_lines)
-        variables = "from compiler.gunsaw import variable\n" if self.scoped_initials else ""
-        return ("from compiler.map_project import MapProject, raw\n"
+        variables = f"from {__package__}.gunsaw import variable\n" if self.scoped_initials else ""
+        return (f"from {__package__}.map_project import MapProject, raw\n"
                 f"{variables}\n"
                 f"{initials}\n\n\n"
                 "def build():\n    game = MapProject.load(__file__, globals())\n"
@@ -603,39 +624,6 @@ class CompactWriter(ProjectWriter):
             return f"game.once({alias!r}, {flag!r}, then={route!r})"
         return None
 
-    def _expanded(self, roots):
-        visible = set()
-        for route in roots:
-            receivers = self.receivers.get(route, ())
-            for alias in receivers:
-                visible.add(alias)
-                kind, data = self.by_alias[alias]
-                if kind == "Sequence":
-                    steps = self._steps(data)
-                    if len(steps) <= 3:
-                        for step in steps:
-                            visible.update(self.receivers.get(step, ()))
-                if kind in {"Branch", "Loop"}:
-                    for edge in ("output", "alternate"):
-                        visible.update(self.receivers.get(data.get(edge), ()))
-        return visible
-
-    def _visible(self):
-        if len(self.by_alias) <= 80:
-            return set(self.by_alias)
-        visible = {
-            alias for alias, (kind, _) in self.by_alias.items()
-            if kind in EVENTS or kind in {"Variable", "Function"} or (kind == "Sequence" and alias not in self.unnamed_sequences)
-        }
-        roots = [data.get("output") for kind, data in self.by_alias.values() if kind in EVENTS]
-        visible.update(self._expanded(roots))
-        continuation = {self.by_alias[alias][1].get("output") for alias in visible}
-        for alias in self.unnamed_sequences:
-            route = self.by_alias[alias][1].get("input")
-            if route in continuation or self.referenced_routes[route] > 1:
-                visible.add(alias)
-        return visible
-
     def _variable_source(self, kind, data):
         operation = variable_operation(kind, data)
         if operation is None or not isinstance(data.get("a"), str):
@@ -697,7 +685,7 @@ class CompactWriter(ProjectWriter):
     def _node(self, alias, kind, data):
         if alias in self.structured_text:
             return self.structured_text[alias]
-        if kind == "Return":
+        if kind in {"Return", "Break", "Continue"}:
             return super()._node(alias, kind, data)
         if kind == "Sequence":
             steps = self._steps(data)
@@ -757,7 +745,7 @@ class CompactWriter(ProjectWriter):
             return _format_call(f"game.{snake(kind)}", self._fields(kind, data), [repr(alias)])
         return super()._node(alias, kind, data)
 
-    def _structure(self, visible):
+    def _structure(self):
         queue_aliases = {
             alias for alias, (kind, data) in self.by_alias.items()
             if kind == "Sequence" and self._push_and_emit(alias, self._steps(data))
@@ -766,14 +754,14 @@ class CompactWriter(ProjectWriter):
         folded, roots = set(), set()
         priority = {"Function": 0, "Sequence": 1, "Branch": 2, "Loop": 2}
         priority.update((kind, 1) for kind in QUERY_KINDS)
-        candidates = sorted((alias for alias in self.by_alias if alias in visible),
+        candidates = sorted(self.by_alias,
                             key=lambda alias: 0 if self.by_alias[alias][0] in EVENTS
                             else priority.get(self.by_alias[alias][0], 3))
         for alias in candidates:
             if alias in folded or alias in reserved:
                 continue
             kind, data = self.by_alias[alias]
-            code = StructuredCode(self, reserved, roots, {alias}, visible)
+            code = StructuredCode(self, reserved, roots, {alias})
             event = None
             parameters, returns = (), None
             if kind in EVENTS:
@@ -816,7 +804,8 @@ class CompactWriter(ProjectWriter):
                 result = self._switch_source(code, data)
                 if result is None:
                     continue
-                structure, body = result
+                plan, body = result
+                structure = {"kind": "switch", **plan}
                 omit = {"a", "output", "argumentData"}
             elif kind == "Loop" and isinstance(data.get("a"), str):
                 mode = str(data.get("operation", "")).lower()
@@ -827,7 +816,9 @@ class CompactWriter(ProjectWriter):
                     head = f"for index in range({', '.join(map(self._operand, bounds))}):"
                 else:
                     continue
+                code.in_loop = True
                 loop, loop_body = code.edge(data.get("output"))
+                code.in_loop = False
                 after, after_body = code.edge(data.get("alternate"))
                 body = [head, *code._body(loop_body)]
                 if after_body != ["pass"]:
@@ -867,11 +858,11 @@ class CompactWriter(ProjectWriter):
         code.bindings = bindings
         default, body = code.edge(data.get("output"))
         lines.extend(["    case _:", *indent("\n".join(body), "        ").splitlines()])
-        return {"kind": "switch", "cases": cases, "default": default}, lines
+        return {"cases": cases, "default": default}, lines
 
     def generate(self):
-        visible = self._visible()
-        folded = self._structure(visible)
+        visible = set(self.by_alias)
+        folded = self._structure()
         for alias in visible:
             kind, data = self.by_alias[alias]
             if kind != "Sequence" or alias in folded or alias in self.structures:

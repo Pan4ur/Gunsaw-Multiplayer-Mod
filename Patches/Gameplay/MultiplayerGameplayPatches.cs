@@ -804,7 +804,9 @@ internal static class ClientCrateDamagePatch
 
         if (GunsawMultiplayerPlugin.World != null)
         {
-            GunsawMultiplayerPlugin.World.QueueLevitated(__instance.GetComponent<Rigidbody2D>());
+            var body = __instance.GetComponent<Rigidbody2D>();
+            if (body != null && (body.simulated || NetworkAvatarManager.activeShotState?.Weapon == null))
+                GunsawMultiplayerPlugin.World.QueueLevitated(body);
             GunsawMultiplayerPlugin.World.QueueDamage(__instance, dmg);
         }
         return false;

@@ -214,6 +214,11 @@ public class WorldReplication : MonoBehaviour
         culledOtherCount = 0;
         foreach (var body in bodies.bodies.Values)
         {
+            if (body == null)
+            {
+                bodies.ForgetShotCrate(body);
+                continue;
+            }
             LoadDistanceSystem.ApplyWorldBody(body);
             if (!LoadDistanceSystem.IsSimulationCulled(body)) continue;
             if (bodies.IsInteractivePropBody(body)) culledPropCount++;
@@ -579,6 +584,8 @@ public class WorldReplication : MonoBehaviour
         droppedWeapons.Clear();
         bodyLayouts.Clear();
         bodies.interactivePropBodies.Clear();
+        bodies.frozenFarClientProps.Clear();
+        bodies.ClearShotCrates();
         pendingDestroyedWeaponPickups.Clear();
         weapons.ClearControlledPickups();
         clientDestroyedBodyIds.Clear();
@@ -1215,7 +1222,8 @@ public class WorldReplication : MonoBehaviour
             Rigidbody2D body;
             if (!bodies.bodies.TryGetValue(id, out body) || body == null) continue;
             var crate = body.GetComponentInParent<CrateScript>();
-            if (crate != null && crate.enabled) crate.Damage(amount);
+            if (crate != null && (crate.enabled || LoadDistanceSystem.IsSimulationCulled(body) &&LoadDistanceSystem.IsSimulationEnabled(body)))
+                crate.Damage(amount);
         }
     }
 

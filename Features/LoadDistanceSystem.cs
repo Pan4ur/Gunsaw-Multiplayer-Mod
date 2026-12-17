@@ -176,7 +176,7 @@ internal static class LoadDistanceSystem
         var door = body.GetComponentInParent<DoorScript>();
         if (door != null)
         {
-            savedSimulationStates.Remove(body);
+            if (savedSimulationStates.Remove(body)) WorldReplication.Instance?.bodies.SetShotCrateFrozen(body, false);
             if (!body.simulated)
             {
                 body.simulated = true;
@@ -408,9 +408,15 @@ internal static class LoadDistanceSystem
                 NetworkAvatarManager.IgnoreRemoteVehicleCollisions(body);
             }
             savedSimulationStates.Remove(body);
+            WorldReplication.Instance?.bodies.SetShotCrateFrozen(body, false);
             return;
         }
-        if (!savedSimulationStates.ContainsKey(body)) savedSimulationStates[body] = body.simulated;
+        var wasSimulated = body.simulated;
+        if (!savedSimulationStates.TryGetValue(body, out var originallySimulated))
+            savedSimulationStates[body] = originallySimulated = wasSimulated;
+       
+        if (wasSimulated && originallySimulated) 
+            WorldReplication.Instance?.bodies.SetShotCrateFrozen(body, true);
         body.simulated = false;
     }
 
@@ -421,6 +427,7 @@ internal static class LoadDistanceSystem
         if (savedSimulationStates.ContainsKey(body))
         {
             savedSimulationStates[body] = enabled;
+            WorldReplication.Instance?.bodies.SetShotCrateFrozen(body, enabled);
             return;
         }
         if (body.simulated == enabled) return;
@@ -433,6 +440,7 @@ internal static class LoadDistanceSystem
         staleBodies.Clear();
         foreach (var pair in savedSimulationStates)
         {
+            WorldReplication.Instance?.bodies.SetShotCrateFrozen(pair.Key, false);
             if (pair.Key == null) { staleBodies.Add(pair.Key); continue; }
             pair.Key.simulated = pair.Value;
             if (pair.Value) pair.Key.WakeUp();

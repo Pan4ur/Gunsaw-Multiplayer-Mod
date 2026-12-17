@@ -93,8 +93,8 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
     {
         Camera.onPreCull += ApplyCarryPoseBeforeRender;
         Camera.onPostRender += RestoreCarryPoseAfterRender;
-        RenderPipelineManager.beginCameraRendering += ApplyCarryPoseBeforeRender;
-        RenderPipelineManager.endCameraRendering += RestoreCarryPoseAfterRender;
+        RenderPipelineManager.beginContextRendering += ApplyCarryPoseBeforeRender;
+        RenderPipelineManager.endContextRendering += RestoreCarryPoseAfterRender;
     }
 
     private void OnDisable()
@@ -102,28 +102,22 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         if (warningText != null) warningText.enabled = false;
         Camera.onPreCull -= ApplyCarryPoseBeforeRender;
         Camera.onPostRender -= RestoreCarryPoseAfterRender;
-        RenderPipelineManager.beginCameraRendering -= ApplyCarryPoseBeforeRender;
-        RenderPipelineManager.endCameraRendering -= RestoreCarryPoseAfterRender;
+        RenderPipelineManager.beginContextRendering -= ApplyCarryPoseBeforeRender;
+        RenderPipelineManager.endContextRendering -= RestoreCarryPoseAfterRender;
         PlayerCarrySystem.RestoreRenderPose();
         RestoreSlowmoHud();
         UpdateChatCursor(false);
     }
 
-    private static void ApplyCarryPoseBeforeRender(Camera camera)
-    {
-        if (camera == Camera.main) PlayerCarrySystem.LateTick();
-    }
+    private static void ApplyCarryPoseBeforeRender(Camera camera) => PlayerCarrySystem.LateTick();
 
-    private static void ApplyCarryPoseBeforeRender(ScriptableRenderContext context, Camera camera) =>
-        ApplyCarryPoseBeforeRender(camera);
+    private static void ApplyCarryPoseBeforeRender(ScriptableRenderContext context, List<Camera> cameras) =>
+        PlayerCarrySystem.LateTick();
 
-    private static void RestoreCarryPoseAfterRender(Camera camera)
-    {
-        if (camera == Camera.main) PlayerCarrySystem.RestoreRenderPose();
-    }
+    private static void RestoreCarryPoseAfterRender(Camera camera) => PlayerCarrySystem.RestoreRenderPose();
 
-    private static void RestoreCarryPoseAfterRender(ScriptableRenderContext context, Camera camera) =>
-        RestoreCarryPoseAfterRender(camera);
+    private static void RestoreCarryPoseAfterRender(ScriptableRenderContext context, List<Camera> cameras) =>
+        PlayerCarrySystem.RestoreRenderPose();
 
     internal void ResetChat()
     {

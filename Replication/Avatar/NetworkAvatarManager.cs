@@ -286,6 +286,7 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
 
     internal static void AddForceAtPositionWithPropAuthority(Rigidbody2D rb, Vector2 force, Vector2 position, ForceMode2D mode)
     {
+        if (!rb.simulated) return;
         if (activeShotState != null)
         {
             activeShotState.HitRigidbody = rb;

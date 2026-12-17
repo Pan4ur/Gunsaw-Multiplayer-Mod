@@ -1307,7 +1307,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
             var exactDirection = index < exactDirections.Length ? exactDirections[index] : Vector2.zero;
             var shotDirection = exactDirection.sqrMagnitude > 0.01f ? exactDirection.normalized : (direction + up * (preset.bulletSpread * SpreadValue(spreadSeed, index))).normalized;
 
-            CreateRemoteTracer(preset, origin, FindRemoteShotEnd(origin, shotDirection, !npcShot));
+            CreateRemoteTracer(preset, origin, FindRemoteShotEnd(origin, shotDirection, !npcShot, hitscan: true));
             CreateRemoteBulletImpact(preset, origin, shotDirection, !npcShot);
         }
     }
@@ -1580,11 +1580,14 @@ internal class NetworkAvatarReplication : MonoBehaviour
         Destroy(visual, 0.08f);
     }
 
-    private Vector2 FindRemoteShotEnd(Vector2 origin, Vector2 direction, bool ignoreRemoteAvatar)
+    private Vector2 FindRemoteShotEnd(Vector2 origin, Vector2 direction, bool ignoreRemoteAvatar, bool hitscan = false)
     {
         var end = origin + direction * 100f;
         var closest = 100f;
-        foreach (var hit in Physics2D.RaycastAll(origin, direction, 100f))
+        var hits = hitscan
+            ? WorldBodyReplication.RaycastShot(origin, direction, 100f, Physics2D.DefaultRaycastLayers)
+            : Physics2D.RaycastAll(origin, direction, 100f);
+        foreach (var hit in hits)
         {
             var collider = hit.collider;
             if (collider == null || collider.isTrigger || (ignoreRemoteAvatar && remoteAvatar != null &&
@@ -1618,7 +1621,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
     {
         if (preset == null || direction.sqrMagnitude < 0.01f) return;
         var penetration = preset.penetration;
-        foreach (var hit in Physics2D.RaycastAll(origin, direction.normalized, preset.range,
+        foreach (var hit in WorldBodyReplication.RaycastShot(origin, direction.normalized, preset.range,
             LayerMask.GetMask("Entity", "EntityStand", "Ground", "Default", "Water")))
         {
             var collider = hit.collider;

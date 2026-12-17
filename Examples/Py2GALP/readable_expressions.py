@@ -99,6 +99,16 @@ class ExpressionWriter:
 
     def _format(self, node):
         source = ast.unparse(node)
+        if isinstance(node, ast.JoinedStr) and len(source) > 100:
+            lines, parts = [], []
+            for value in node.values:
+                combined = ast.unparse(ast.JoinedStr(values=[*parts, value]))
+                if parts and len(combined) > 90:
+                    lines.append(ast.unparse(ast.JoinedStr(values=parts)))
+                    parts = []
+                parts.append(value)
+            lines.append(ast.unparse(ast.JoinedStr(values=parts)))
+            return "(\n" + indent("\n".join(lines), "    ") + "\n)"
         if isinstance(node, ast.IfExp) and len(source) > 105:
             lines = [self._format(node.body), f"if {self._format(node.test)}"]
             alternative = node.orelse
@@ -127,7 +137,10 @@ class ExpressionWriter:
             return self.state(value[1:])
         if not re.fullmatch(r"@\d+", value):
             return self.literal_source(value)
-        name = self.values.get(int(value[1:]))
+        result = int(value[1:])
+        if result in self.bindings:
+            return self.bindings[result]
+        name = self.values.get(result)
         if name is None:
             return f"raw({value!r})"
         fallback = self.bindings.get(name, f"results.{name}")
@@ -146,6 +159,10 @@ class ExpressionWriter:
                     return condition
                 if yes == "False" and no == "True":
                     return f"(not ({condition}))"
+                if no == "False":
+                    return f"(({condition}) and ({yes}))"
+                if yes == "True":
+                    return f"(({condition}) or ({no}))"
                 return f"(({yes}) if ({condition}) else ({no}))"
             if kind in {"Math", "Compare"}:
                 symbol = (MATH if kind == "Math" else COMPARE).get(operation)
@@ -176,8 +193,24 @@ class ExpressionWriter:
                     return f"{receiver_source(arg('a'))}.{method}()"
                 return f"get_property({arg('a')}, {data['operation']!r})"
             if kind == "String":
-                if operation in {"concat", "format", "contains", "startswith", "endswith"}:
-                    method = {"concat": "concat", "format": "format_text", "contains": "contains_text",
+                if operation == "concat":
+                    left, right = arg("a"), arg("b")
+                    parts = []
+                    for source in (left, right):
+                        node = ast.parse(source, mode="eval").body
+                        if isinstance(node, ast.JoinedStr):
+                            parts.extend(node.values)
+                        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                            parts.append(node)
+                        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                              and node.func.id == "convert" and len(node.args) == 2 and not node.keywords
+                              and isinstance(node.args[1], ast.Constant) and node.args[1].value == "String"):
+                            parts.append(ast.FormattedValue(value=node.args[0], conversion=-1))
+                        else:
+                            return f"concat({left}, {right})"
+                    return ast.unparse(ast.JoinedStr(values=parts))
+                if operation in {"format", "contains", "startswith", "endswith"}:
+                    method = {"format": "format_text", "contains": "contains_text",
                               "startswith": "starts_with", "endswith": "ends_with"}[operation]
                     return f"{method}({arg('a')}, {arg('b')})"
                 if operation in {"uppercase", "lowercase", "trim"}:
@@ -187,6 +220,13 @@ class ExpressionWriter:
                 return f"len({arg('a')})"
             if kind == "Array" and operation == "get":
                 return f"({arg('a')})[{arg('b')}]"
+            if kind == "Dictionary" and operation == "get":
+                source = re.fullmatch(r"@(\d+)", data["a"])
+                alias = self.values.get(int(source[1])) if source else None
+                if alias in self.bindings:
+                    source_kind, source_data = self.nodes[alias]
+                    if source_kind == "Dictionary" and str(source_data.get("operation", "")).lower() in {"create", "copy"}:
+                        return f"{self.bindings[alias]}[{arg('b')}]"
             if kind == "Constant":
                 expected = {"integer": int, "float": float, "boolean": bool, "string": str,
                             "null": type(None)}.get(operation)
