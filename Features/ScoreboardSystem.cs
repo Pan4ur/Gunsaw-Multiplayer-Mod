@@ -31,10 +31,13 @@ internal static class ScoreboardSystem
     private static readonly Dictionary<ushort, PlayerPerformance> scores = [];
     private static readonly Dictionary<ushort, int> hostKills = [];
     private static readonly Dictionary<ushort, int> hostKillStreaks = [];
+    private static readonly Dictionary<string, int> teamKills = [];
+    private static readonly Dictionary<string, int> teamDeaths = [];
     private static readonly HashSet<ushort> hostPvpVictims = [];
     private static readonly Dictionary<ushort, (int Value, int Revision)> mapScores = [];
     private static int mapScoreScene = int.MinValue;
     private static int mapScoreRevision;
+    private static int teamScoreRevision;
     private static int scene = int.MinValue, localDeaths;
     private static int localPvpHeadShots, localPvpKills;
     private static float localDamageDealt, localDamageReceived, localPvpDamageDealt;
@@ -95,6 +98,9 @@ internal static class ScoreboardSystem
             scores.Clear();
             hostKills.Clear();
             hostKillStreaks.Clear();
+            teamKills.Clear();
+            teamDeaths.Clear();
+            teamScoreRevision = 0;
             hostPvpVictims.Clear();
             scene = int.MinValue;
             preserveForNextScene = false;
@@ -111,9 +117,12 @@ internal static class ScoreboardSystem
             scene = currentScene;
             if (!preserveForNextScene)
             {
+                ReportTeamScores();
                 scores.Clear();
                 hostKills.Clear();
                 hostKillStreaks.Clear();
+                if (MultiplayerSession.IsHost) teamKills.Clear();
+                teamDeaths.Clear();
                 hostPvpVictims.Clear();
                 localDeaths = 0;
                 localPvpHeadShots = localPvpKills = 0;
@@ -168,6 +177,8 @@ internal static class ScoreboardSystem
 
         if (Time.unscaledTime < nextSend) return;
         nextSend = Time.unscaledTime + 1f;
+        if (MultiplayerSession.IsHost && TeamSystem.Enabled)
+            MultiplayerSession.Send(new TeamScoresPacket(++teamScoreRevision, teamKills));
         var mission = MissionManager.main;
         var localKills = MultiplayerSession.IsHost ? KillsFor(MultiplayerSession.LocalPeerId) : ForPlayer(MultiplayerSession.LocalPeerId).Kills;
        
@@ -182,6 +193,33 @@ internal static class ScoreboardSystem
         else 
             MultiplayerSession.Send(ToPacket(0, new PlayerPerformance(local.Hits, local.Misses, local.Heads, local.DamageDealt, local.DamageReceived, 0, local.Deaths)), 1);
     }
+
+    private static void ReportTeamScores()
+    {
+        if (!MultiplayerSession.IsHost || !TeamSystem.Enabled) return;
+        var lines = TeamSystem.Names().Select(team => (team, kills: GetTeamKills(team), deaths: GetTeamDeaths(team)))
+            .Where(item => item.kills > 0 || item.deaths > 0)
+            .OrderByDescending(item => item.kills).ThenBy(item => item.deaths).ThenBy(item => item.team)
+            .Select(item => $"{item.kills}K - {item.deaths}D - <color=#{TeamSystem.Hex(item.team)}>{item.team}</color>").ToArray();
+        
+        if (lines.Length == 0) 
+            return;
+            
+        var report = "<size=25>Team Score Report</size>\n" + string.Join("\n", lines);
+        MultiplayerHud.AddSystemMessage(report);
+        if (ChatService.TryCreate(report, true, out var packet)) MultiplayerSession.Send(packet);
+    }
+
+    internal static void ReceiveTeamScores(ushort sender, TeamScoresPacket packet)
+    {
+        if (MultiplayerSession.IsHost || sender != MultiplayerSession.HostPeerId || packet.Revision <= teamScoreRevision) return;
+        teamScoreRevision = packet.Revision;
+        teamKills.Clear();
+        foreach (var score in packet.Scores) teamKills.Add(score.Key, score.Value);
+    }
+
+    internal static int GetTeamKills(string team) => teamKills.TryGetValue(team, out var value) ? value : 0;
+    private static int GetTeamDeaths(string team) => teamDeaths.TryGetValue(team, out var value) ? value : 0;
 
     internal static void RecordHostNpcKill(BodyScript victim)
     {
@@ -204,6 +242,8 @@ internal static class ScoreboardSystem
         if (!MultiplayerSession.DefaultScoring) return;
         hostKills[peerId] = KillsFor(peerId) + 1;
         if (!playerKill) return;
+        var team = TeamSystem.Name(peerId);
+        if (TeamSystem.Enabled && team != "") teamKills[team] = GetTeamKills(team) + 1;
         var streak = hostKillStreaks.TryGetValue(peerId, out var previous) ? previous + 1 : 1;
         hostKillStreaks[peerId] = streak;
         if (streak >= 3)
@@ -215,7 +255,10 @@ internal static class ScoreboardSystem
 
     internal static void NoteHostPlayerDeath(ushort peerId)
     {
-        if (MultiplayerSession.IsHost) hostKillStreaks.Remove(peerId);
+        if (!MultiplayerSession.IsHost) return;
+        hostKillStreaks.Remove(peerId);
+        var team = TeamSystem.Name(peerId);
+        if (TeamSystem.Enabled && team != "") teamDeaths[team] = GetTeamDeaths(team) + 1;
     }
 
     internal static void NoteHostPlayerRespawn(ushort peerId)

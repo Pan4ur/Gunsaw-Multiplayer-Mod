@@ -45,8 +45,15 @@ internal sealed class LobbySettings
     public bool AllowObserver = true;
     [LobbySetting("Teams", "Enable teams in new lobbies.", "--teams")]
     public bool Teams;
+    
+    // Author https://gitgud.io/anon92382/Gunsaw-Multiplayer-Mod
+    [LobbySetting("Racewar", "Automatically assign teams by character species.", "--racewar")]
+    [LobbySettingVisibleWhen(nameof(Teams))]
+    public bool Racewar;
+    
     [LobbySetting("TeamsCfg", "Teams in Name:color format.", "--teams-cfg")]
     [LobbySettingVisibleWhen(nameof(Teams))]
+    [LobbySettingVisibleWhen(nameof(Racewar), false)]
     public string TeamsCfg = "Milkies:blue;Expies:red";
     [LobbySetting("InitialScale", "Character scale assigned when a player joins or respawns.", "--initial-scale")]
     public string InitialScale = "1.0";

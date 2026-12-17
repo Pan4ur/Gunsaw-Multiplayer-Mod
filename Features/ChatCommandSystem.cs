@@ -69,12 +69,14 @@ internal sealed class ChatCommandSystem
 
     private static bool BalanceTeams(string message)
     {
-        if (!MultiplayerSession.IsHost)
-            MultiplayerHud.AddSystemMessage("Only the lobby host can use /balanceteams.");
-        else if (!string.IsNullOrWhiteSpace(message.Substring(13)))
+        if (!string.IsNullOrWhiteSpace(message.Substring(13)))
             MultiplayerHud.AddSystemMessage("Usage: /balanceteams.");
         else if (!TeamSystem.Enabled)
             MultiplayerHud.AddSystemMessage("Teams are disabled in this lobby.");
+        else if (TeamSystem.Racewar)
+            MultiplayerHud.AddSystemMessage("/balanceteams is not supported in Race War mode.");
+        else if (!MultiplayerSession.IsHost)
+            MultiplayerHud.AddSystemMessage("Only the lobby host can use /balanceteams.");
         else
         {
             TeamSystem.BalanceTeams();
@@ -88,7 +90,7 @@ internal sealed class ChatCommandSystem
         if (!MultiplayerSession.IsHost || senderId == 0 || string.IsNullOrWhiteSpace(message) || !IsCommand(message, "/me"))
             return false;
 
-        var action = message.Substring(3).Trim();
+        var action = (message.Length > 256 ? message.Substring(0, 256) : message).Substring(3).Trim();
         if (action.Length == 0)
             return true;
 

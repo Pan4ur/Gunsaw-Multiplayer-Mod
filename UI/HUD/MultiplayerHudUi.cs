@@ -349,7 +349,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
                     MultiplayerSession.IsHost ? 0 : MultiplayerSession.PingMs, MultiplayerSession.IsHost);
             foreach (var remote in NetworkAvatarManager.RemotePlayers())
                 if (TeamSystem.Name(remote.PeerId) == team) lines += "\n" + PlayerScoreLine(remote.PeerId, remote.Name, remote.PingMs, remote.PeerId == 1);
-            if (team == "" && lines == "") continue;
+            if (lines == "" && TeamKills(team) == 0) continue;
             grouped += "\n\n<color=#" + TeamSystem.Hex(team) + ">" + (team == "" ? "NO TEAM" : team.ToUpperInvariant()) + "  " + TeamKills(team) + "</color>" + lines;
         }
         SetPlayersText(grouped);
@@ -361,15 +361,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         playersPanel.GetComponent<RectTransform>().SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, playersText.preferredHeight + 30f);
     }
 
-    private static int TeamKills(string team)
-    {
-        var kills = 0;
-        if (TeamSystem.Name(MultiplayerSession.LocalPeerId) == team)
-            kills += ScoreboardSystem.ForPlayer(MultiplayerSession.LocalPeerId).Kills;
-        foreach (var remote in NetworkAvatarManager.RemotePlayers())
-            if (TeamSystem.Name(remote.PeerId) == team) kills += ScoreboardSystem.ForPlayer(remote.PeerId).Kills;
-        return kills;
-    }
+    private static int TeamKills(string team) => ScoreboardSystem.GetTeamKills(team);
 
     private static string PlayerScoreLine(ushort peerId, string name, int ping, bool host)
     {

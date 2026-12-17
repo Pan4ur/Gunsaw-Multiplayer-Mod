@@ -2376,6 +2376,7 @@ weapon != activeShotState.Weapon) return;
     private void SendLocalIdentity(LocalPlayerReplication local, string prefab)
     {
         var serverOnlyHost = HeadlessLobbyService.IsHeadlessServer;
+        if (!serverOnlyHost) TeamSystem.UpdateRacewarSpecies(LocalPeerId, prefab);
         var currentIdentity = local.localName + "\n" + prefab;
         var identityChanged = identitySent != currentIdentity;
         if (!serverOnlyHost && (identityChanged || Time.unscaledTime >= nextIdentity))
@@ -2548,6 +2549,8 @@ weapon != activeShotState.Weapon) return;
             string identity;
             while (TryTakeIdentity(out senderId, out identity))
             {
+                var split = identity.IndexOf('\n');
+                if (split >= 0) TeamSystem.UpdateRacewarSpecies(senderId, identity.Substring(split + 1));
                 var replica = NetworkAvatarManager.GetOrCreateReplica(senderId);
                 if (replica != null)
                     replica.pendingIdentity = identity;

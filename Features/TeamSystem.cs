@@ -8,6 +8,7 @@ internal static partial class TeamSystem
 {
     private static readonly List<Team> teams = new();
     private static readonly Dictionary<ushort, string> playerTeams = new();
+    private static readonly Dictionary<ushort, int> teamRevisions = new();
     private static readonly Dictionary<string, TMP_Text> teamHeaders = new();
     private static readonly Dictionary<string, TMP_Text> teamPlayers = new();
     private static GameObject panel;
@@ -18,24 +19,36 @@ internal static partial class TeamSystem
     private static Button changeTeamButton;
     private static RectTransform[] pauseButtons;
     private static Vector2 pauseButtonOffset;
+    internal static bool Racewar { get; private set; }
     internal static bool Enabled { get; private set; }
-    private static bool configuredEnabled;
+    private static bool configuredEnabled, configuredRacewar;
     private static string configuredSettings, configuredLobby;
     internal static bool BlocksPlayerInput => panel != null || Time.frameCount == panelClosedFrame;
 
-    internal static void Configure(bool enabled, string cfg)
+    internal static void Configure(bool enabled, string cfg, bool racewar)
     {
         cfg ??= "";
-        if (configuredEnabled == enabled && configuredSettings == cfg && configuredLobby == MultiplayerSession.LobbyId) return;
+        if (configuredEnabled == enabled && configuredRacewar == racewar && configuredSettings == cfg && configuredLobby == MultiplayerSession.LobbyId) return;
         configuredEnabled = enabled;
+        configuredRacewar = racewar;
         configuredSettings = cfg;
         configuredLobby = MultiplayerSession.LobbyId;
         Enabled = enabled;
+        Racewar = enabled && racewar;
         teams.Clear();
         playerTeams.Clear();
+        teamRevisions.Clear();
         ClosePanel();
         panel = null;
         if (!enabled) return;
+        if (Racewar)
+        {
+            foreach (var species in NetworkAvatarManager.SwapCharacterNames())
+                if (species != "Abomination")
+                    teams.Add(new Team { Name = species, Color = SpeciesColor(species) });
+            teams.Add(new Team { Name = "Abomination", Color = UnityEngine.Color.white });
+            return;
+        }
         foreach (var item in (cfg ?? "").Split(';'))
         {
             var pair = item.Split(':');
@@ -52,11 +65,11 @@ internal static partial class TeamSystem
         UpdatePauseButton();
         if (!MultiplayerSession.IsActive)
         {
-            if (Enabled) Configure(false, "");
+            if (Enabled) Configure(false, "", false);
             return;
         }
         if (!Enabled || !MultiplayerSession.IsInLobby || SceneManager.GetActiveScene().name == "LevelSelect") return;
-        if (playerTeams.ContainsKey(MultiplayerSession.LocalPeerId)) return;
+        if (Racewar || playerTeams.ContainsKey(MultiplayerSession.LocalPeerId)) return;
         if (panel == null) CreatePanel();
         else
         {
@@ -67,14 +80,14 @@ internal static partial class TeamSystem
 
     internal static void Choose(string name)
     {
-        if (!MultiplayerSession.IsInLobby || !Enabled || !HasTeam(name)) return;
+        if (!MultiplayerSession.IsInLobby || !Enabled || Racewar || !HasTeam(name)) return;
         if (MultiplayerSession.IsHost) Set(MultiplayerSession.LocalPeerId, name);
         else MultiplayerSession.Send(new TeamPacket(MultiplayerSession.LocalPeerId, name));
     }
 
     internal static void ChangeTeam()
     {
-        if (!MultiplayerSession.IsInLobby || !Enabled) return;
+        if (!MultiplayerSession.IsInLobby || !Enabled || Racewar) return;
         Set(MultiplayerSession.LocalPeerId, "");
         if (!MultiplayerSession.IsHost)
             MultiplayerSession.Send(new TeamPacket(MultiplayerSession.LocalPeerId, ""));
@@ -86,6 +99,7 @@ internal static partial class TeamSystem
         if (!MultiplayerSession.IsInLobby || !MultiplayerSession.IsHost || !Enabled)
             return;
             
+        if (Racewar) return;
         var players = MultiplayerSession.PeerIds().ToList();
         if (!HeadlessLobbyService.IsHeadlessServer) 
             players.Add(MultiplayerSession.LocalPeerId);
@@ -131,19 +145,31 @@ internal static partial class TeamSystem
         if (!Enabled) return;
         if (MultiplayerSession.IsHost)
         {
+            if (Racewar)
+            {
+                if (sender == packet.PlayerId) SendAll(sender);
+                return;
+            }
             if (sender != packet.PlayerId || (packet.Team != "" && !HasTeam(packet.Team))) return;
             Set(sender, packet.Team);
             return;
         }
 
-        if (sender == MultiplayerSession.HostPeerId) Set(packet.PlayerId, packet.Team);
+        if (sender != MultiplayerSession.HostPeerId) return;
+        if (packet.Revision > 0 && teamRevisions.TryGetValue(packet.PlayerId, out var revision) && packet.Revision <= revision) return;
+        if (packet.Revision > 0) teamRevisions[packet.PlayerId] = packet.Revision;
+        Set(packet.PlayerId, packet.Team);
     }
 
-    internal static void ForgetPeer(ushort peerId) => playerTeams.Remove(peerId);
+    internal static void ForgetPeer(ushort peerId)
+    {
+        playerTeams.Remove(peerId);
+        teamRevisions.Remove(peerId);
+    }
 
     internal static bool SetFromMap(ushort peerId, string name)
     {
-        if (!MultiplayerSession.IsHost || !Enabled || !HasTeam(name)) return false;
+        if (!MultiplayerSession.IsHost || !Enabled || Racewar || !HasTeam(name)) return false;
         if (Name(peerId) != name) Set(peerId, name);
         return true;
     }
@@ -151,7 +177,7 @@ internal static partial class TeamSystem
     internal static void SendAll(ushort peerId)
     {
         if (!MultiplayerSession.IsHost || !Enabled) return;
-        foreach (var item in playerTeams) MultiplayerSession.Send(new TeamPacket(item.Key, item.Value), peerId);
+        foreach (var item in playerTeams) MultiplayerSession.Send(new TeamPacket(item.Key, item.Value, teamRevisions.TryGetValue(item.Key, out var revision) ? revision : 0), peerId);
     }
 
     public static bool Same(ushort first, ushort second) => PropHuntSystem.FriendlyHunters(first, second) || Enabled && first != 0 &&
@@ -223,8 +249,12 @@ internal static partial class TeamSystem
                 TeleportToTeamSpawn();
         }
         
-        if (MultiplayerSession.IsHost) 
-            MultiplayerSession.Send(new TeamPacket(id, name));
+        if (MultiplayerSession.IsHost)
+        {
+            var revision = teamRevisions.TryGetValue(id, out var previous) ? previous + 1 : 1;
+            teamRevisions[id] = revision;
+            MultiplayerSession.Send(new TeamPacket(id, name, revision));
+        }
     }
 
     private static void TeleportToTeamSpawn()
@@ -250,9 +280,40 @@ internal static partial class TeamSystem
 
     private static bool HasTeam(string name) => teams.Exists(item => item.Name == name);
 
+    internal static void UpdateRacewarSpecies(ushort peerId, string prefabPath)
+    {
+        if (!Racewar || !MultiplayerSession.IsHost || peerId == 0 || string.IsNullOrWhiteSpace(prefabPath)) 
+            return;
+            
+        var name = prefabPath.Substring(prefabPath.LastIndexOf('/') + 1);
+        
+        if (!NetworkAvatarManager.TryResolveCharacterPrefab(name, out _, out var species) || !HasTeam(species))
+            species = "Abomination";
+      
+        if (Name(peerId) != species) 
+            Set(peerId, species);
+    }
+
+    // compatibility with custom characted mods
+    private static Color SpeciesColor(string species)
+    {
+        // built-in colors are bad for this species
+        if (species == "Experiment") return new Color(0.17f, 0.17f, 0.17f);
+        if (species == "Icke") return new Color(0.70f, 0.47f, 0.48f);
+       
+        if (!NetworkAvatarManager.TryResolveCharacterPrefab(species, out var path, out _)) return UnityEngine.Color.white;
+        var prefab = Resources.Load<GameObject>(path);
+        try
+        {
+            var chatter = prefab == null ? null : prefab.GetComponentInChildren<Chatter>(true);
+            return chatter != null && chatter.TextPrefab != null && chatter.TextPrefab.TryGetComponent<TMP_Text>(out var text) ? text.color : UnityEngine.Color.white;
+        }
+        finally { NetworkAvatarUtilities.ReleaseCustomCharacterTemplate(path, prefab); }
+    }
+
     private static void UpdatePauseButton()
     {
-        var visible = Enabled && MultiplayerSession.IsInLobby;
+        var visible = Enabled && !Racewar && MultiplayerSession.IsInLobby;
         var manager = GameManager.main;
         if (changeTeamButton == null)
         {

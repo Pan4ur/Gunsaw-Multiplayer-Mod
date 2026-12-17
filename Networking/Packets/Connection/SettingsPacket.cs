@@ -24,6 +24,7 @@ internal readonly struct SettingsPacket : IGamePacket
     internal readonly bool BrutalModeEnabled;
     internal readonly bool AllowObserver;
     internal readonly bool Teams;
+    internal readonly bool Racewar;
     internal readonly string TeamsCfg;
     internal readonly string StartingWeapon;
     internal readonly string RespawnWeapon;
@@ -56,7 +57,7 @@ internal readonly struct SettingsPacket : IGamePacket
     internal readonly string GGSequence;
     internal readonly GunGameDeathMode GGOnDeath;
 
-    internal SettingsPacket(bool pvpEnabled, bool canGrabPlayers, bool grabOnlyUnconscious, bool allowRespawn, bool respawnAtStart, ushort respawnTimeSeconds, byte maxPlayers, bool playerCollisions, bool cheatsEnabled, bool allowSwap, bool allowScaleChanging, float initialScale, bool brutalModeEnabled, bool allowObserver, bool teams = false, string teamsCfg = "", string startingWeapon = "Default", string respawnWeapon = "Default", string startingAmmo = LobbyAmmoRules.StartingDefault, string respawnAmmo = LobbyAmmoRules.RespawnDefault, ushort numberOfLives = 0, bool autoRestart = false, float healthFactor = 1f, float regenFactor = 1f, bool blackoutEnabled = false, bool restrictLightEnabled = false, bool gunGame = false, string ggSequence = "", GunGameDeathMode ggOnDeath = GunGameDeathMode.Reset, bool uniformHP = false, float uhpValue = LobbyHealthRule.DefaultUniformHPValue, bool propHunt = false, ushort propHuntTime = 300, byte propHuntHunters = 1, float propHuntShotPenalty = 5f, float propHuntShotHealing = 15f, float propHuntTelekinesisPenalty = 5f, float propHuntTelekinesisInterval = 0.5f, float propHuntStunCooldown = 30f, float propHuntChangeCooldown = 30f, bool noNpcs = false, bool propHuntLocator = true, float propHuntLocatorCooldown = 30f, float headlampRadius = 12f, float headlampAngle = 64f, int sawTunerRevision = 0, string sawTuner = "", bool sawTunerPlayers = true, bool sawTunerNpcs = false, bool turnOffLamps = true, int revision = 0, bool weaponPickupEnabled = true, bool friendlyFire = false, bool defaultScoring = true, bool defaultWinConditions = true)
+    internal SettingsPacket(bool pvpEnabled, bool canGrabPlayers, bool grabOnlyUnconscious, bool allowRespawn, bool respawnAtStart, ushort respawnTimeSeconds, byte maxPlayers, bool playerCollisions, bool cheatsEnabled, bool allowSwap, bool allowScaleChanging, float initialScale, bool brutalModeEnabled, bool allowObserver, bool teams = false, string teamsCfg = "", string startingWeapon = "Default", string respawnWeapon = "Default", string startingAmmo = LobbyAmmoRules.StartingDefault, string respawnAmmo = LobbyAmmoRules.RespawnDefault, ushort numberOfLives = 0, bool autoRestart = false, float healthFactor = 1f, float regenFactor = 1f, bool blackoutEnabled = false, bool restrictLightEnabled = false, bool gunGame = false, string ggSequence = "", GunGameDeathMode ggOnDeath = GunGameDeathMode.Reset, bool uniformHP = false, float uhpValue = LobbyHealthRule.DefaultUniformHPValue, bool propHunt = false, ushort propHuntTime = 300, byte propHuntHunters = 1, float propHuntShotPenalty = 5f, float propHuntShotHealing = 15f, float propHuntTelekinesisPenalty = 5f, float propHuntTelekinesisInterval = 0.5f, float propHuntStunCooldown = 30f, float propHuntChangeCooldown = 30f, bool noNpcs = false, bool propHuntLocator = true, float propHuntLocatorCooldown = 30f, float headlampRadius = 12f, float headlampAngle = 64f, int sawTunerRevision = 0, string sawTuner = "", bool sawTunerPlayers = true, bool sawTunerNpcs = false, bool turnOffLamps = true, int revision = 0, bool weaponPickupEnabled = true, bool friendlyFire = false, bool defaultScoring = true, bool defaultWinConditions = true, bool racewar = false)
     {
         Revision = revision;
         WeaponPickupEnabled = weaponPickupEnabled;
@@ -94,6 +95,7 @@ internal readonly struct SettingsPacket : IGamePacket
         BrutalModeEnabled = brutalModeEnabled;
         AllowObserver = allowObserver;
         Teams = teams;
+        Racewar = racewar;
         TeamsCfg = teamsCfg ?? "";
         StartingWeapon = startingWeapon ?? "Default";
         RespawnWeapon = respawnWeapon ?? "Default";
@@ -172,11 +174,11 @@ internal readonly struct SettingsPacket : IGamePacket
         writer.WriteBoolean(SawTunerPlayers);
         writer.WriteBoolean(SawTunerNpcs);
         writer.WriteBoolean(TurnOffLamps);
-        if (Revision != 0 || !WeaponPickupEnabled || FriendlyFire || !DefaultScoring || !DefaultWinConditions)
+        if (Revision != 0 || !WeaponPickupEnabled || FriendlyFire || !DefaultScoring || !DefaultWinConditions || Racewar)
         {
             writer.WriteInt32(Revision);
             writer.WriteBoolean(WeaponPickupEnabled);
-            writer.WriteByte((byte)((FriendlyFire ? 1 : 0) | (DefaultScoring ? 0 : 2) | (DefaultWinConditions ? 0 : 4)));
+            writer.WriteByte((byte)((FriendlyFire ? 1 : 0) | (DefaultScoring ? 0 : 2) | (DefaultWinConditions ? 0 : 4) | (Racewar ? 8 : 0)));
         }
     }
 
@@ -238,6 +240,6 @@ internal readonly struct SettingsPacket : IGamePacket
         var gameplayFlags = reader.Remaining == 0 ? 0 : reader.ReadByte();
         if (sawTunerRevision < 0) throw new InvalidDataException("Invalid SawTuner revision.");
         SawTunerValues.Parse(sawTuner);
-        return new SettingsPacket(pvp, grab, unconscious, respawn, atStart, time, max, collisions, cheats, swap, scaleChanging, scale, brutal, observer, teams, cfg, startingWeapon, respawnWeapon, startingAmmo, respawnAmmo, lives, autoRestart, healthFactor, regenFactor, blackoutEnabled, restrictLightEnabled, gunGame, ggSequence, ggOnDeath, uniformHP, uhpValue, propHunt, propHuntTime, hunters, propHuntShotPenalty, propHuntShotHealing, propHuntTelekinesisPenalty, propHuntTelekinesisInterval, propHuntStunCooldown, propHuntChangeCooldown, noNpcs, propHuntLocator, propHuntLocatorCooldown, headlampRadius, headlampAngle, sawTunerRevision, sawTuner, sawTunerPlayers, sawTunerNpcs, turnOffLamps, revision, pickupEnabled, (gameplayFlags & 1) != 0, (gameplayFlags & 2) == 0, (gameplayFlags & 4) == 0);
+        return new SettingsPacket(pvp, grab, unconscious, respawn, atStart, time, max, collisions, cheats, swap, scaleChanging, scale, brutal, observer, teams, cfg, startingWeapon, respawnWeapon, startingAmmo, respawnAmmo, lives, autoRestart, healthFactor, regenFactor, blackoutEnabled, restrictLightEnabled, gunGame, ggSequence, ggOnDeath, uniformHP, uhpValue, propHunt, propHuntTime, hunters, propHuntShotPenalty, propHuntShotHealing, propHuntTelekinesisPenalty, propHuntTelekinesisInterval, propHuntStunCooldown, propHuntChangeCooldown, noNpcs, propHuntLocator, propHuntLocatorCooldown, headlampRadius, headlampAngle, sawTunerRevision, sawTuner, sawTunerPlayers, sawTunerNpcs, turnOffLamps, revision, pickupEnabled, (gameplayFlags & 1) != 0, (gameplayFlags & 2) == 0, (gameplayFlags & 4) == 0, (gameplayFlags & 8) != 0);
     }
 }

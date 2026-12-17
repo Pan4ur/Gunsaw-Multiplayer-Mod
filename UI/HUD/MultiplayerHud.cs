@@ -798,7 +798,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         var entry = new ChatEntry
         {
             Sender = SanitizeName(sender),
-            Message = SanitizeMessage(message),
+            Message = sender == "SYSTEM" && peerId == 0 ? CloseTags((message ?? "").Replace("\r", "").Trim()) : SanitizeMessage(message),
             Local = local,
             PeerId = peerId,
             CreatedAt = Time.unscaledTime,

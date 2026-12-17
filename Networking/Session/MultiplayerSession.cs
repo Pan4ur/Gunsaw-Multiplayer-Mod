@@ -179,7 +179,7 @@ internal static partial class MultiplayerSession
         baselineSettingsUpdated = false;
         ApplyHostSettings(settings, parsed, false);
         LobbySettingsReceived = true;
-        TeamSystem.Configure(TeamsEnabled, TeamsCfg);
+        TeamSystem.Configure(TeamsEnabled, TeamsCfg, RacewarEnabled);
         RefreshHostBrutalMode();
         ResetPing();
         var receiveSocket = socket;
@@ -472,6 +472,7 @@ internal static partial class MultiplayerSession
     public static float HeadlampRadius { get; private set; } = 12f;
     public static float HeadlampAngle { get; private set; } = 64f;
     public static bool TeamsEnabled { get; private set; }
+    public static bool RacewarEnabled { get; private set; }
     public static string TeamsCfg { get; private set; } = "";
     public static string StartingWeapon { get; private set; } = "Default";
     public static string RespawnWeapon { get; private set; } = "Default";
@@ -828,6 +829,7 @@ internal static partial class MultiplayerSession
         HeadlampRadius = 12f;
         HeadlampAngle = 64f;
         TeamsEnabled = false;
+        RacewarEnabled = false;
         TeamsCfg = "";
         LobbySettingsReceived = false;
         lock (statusLock)
@@ -856,7 +858,7 @@ internal static partial class MultiplayerSession
         var effective = MapGameRules.Effective(settings);
         lock (statusLock)
             ApplyHostSettings(effective, ReferenceEquals(effective, settings) ? parsed : effective.Parse(parsed.MaxPlayers), true);
-        TeamSystem.Configure(TeamsEnabled, TeamsCfg);
+        TeamSystem.Configure(TeamsEnabled, TeamsCfg, RacewarEnabled);
         RefreshHostBrutalMode();
         lock (statusLock) maxPlayers = Math.Max(2, Math.Min(64, parsed.MaxPlayers));
         var current = CreateSettingsPacket();
@@ -882,7 +884,7 @@ internal static partial class MultiplayerSession
         if (!IsHosting || baselineHostSettings == null) return;
         var effective = MapGameRules.Effective(baselineHostSettings);
         lock (statusLock) ApplyHostSettings(effective, effective.Parse(MaxPlayers), baselineSettingsUpdated);
-        TeamSystem.Configure(TeamsEnabled, TeamsCfg);
+        TeamSystem.Configure(TeamsEnabled, TeamsCfg, RacewarEnabled);
         RefreshHostBrutalMode();
         Send(CreateSettingsPacket());
     }
@@ -929,7 +931,7 @@ internal static partial class MultiplayerSession
                 RespawnAtStart, (ushort)RespawnTimeSeconds, (byte)MaxPlayers, PlayerCollisions, CheatsEnabled,
                 AllowSwap, AllowScaleChanging, InitialScale, BrutalModeEnabled, AllowObserver, TeamsEnabled, TeamsCfg,
                 StartingWeapon, RespawnWeapon, StartingAmmo, RespawnAmmo, (ushort)NumberOfLives, AutoRestart,
-                HealthFactor, RegenFactor, BlackoutEnabled, RestrictLightEnabled, GunGameEnabled, GGSequence, GGOnDeath, UniformHP, UHPValue, PropHuntEnabled, PropHuntTime, PropHuntHunters, PropHuntShotPenalty, PropHuntShotHealing, PropHuntTelekinesisPenalty, PropHuntTelekinesisInterval, PropHuntStunCooldown, PropHuntChangeCooldown, NoNpcs, PropHuntLocator, PropHuntLocatorCooldown, HeadlampRadius, HeadlampAngle, tuning.Revision, tuning.Overrides, tuning.Players, tuning.Npcs, TurnOffLamps, ++settingsRevision, WeaponPickupEnabled, FriendlyFire, DefaultScoring, DefaultWinConditions);
+                HealthFactor, RegenFactor, BlackoutEnabled, RestrictLightEnabled, GunGameEnabled, GGSequence, GGOnDeath, UniformHP, UHPValue, PropHuntEnabled, PropHuntTime, PropHuntHunters, PropHuntShotPenalty, PropHuntShotHealing, PropHuntTelekinesisPenalty, PropHuntTelekinesisInterval, PropHuntStunCooldown, PropHuntChangeCooldown, NoNpcs, PropHuntLocator, PropHuntLocatorCooldown, HeadlampRadius, HeadlampAngle, tuning.Revision, tuning.Overrides, tuning.Players, tuning.Npcs, TurnOffLamps, ++settingsRevision, WeaponPickupEnabled, FriendlyFire, DefaultScoring, DefaultWinConditions, RacewarEnabled);
         }
     }
 
@@ -962,6 +964,7 @@ internal static partial class MultiplayerSession
         InitialScale = settings.PropHunt ? 1f : AvatarScaleHandler.Clamp(parsed.InitialScale);
         AllowObserver = settings.AllowObserver;
         TeamsEnabled = !settings.PropHunt && settings.Teams;
+        RacewarEnabled = TeamsEnabled && settings.Racewar;
         TeamsCfg = settings.TeamsCfg ?? "";
         StartingWeapon = settings.StartingWeapon ?? "Default";
         RespawnWeapon = settings.RespawnWeapon ?? "Default";

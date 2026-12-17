@@ -471,6 +471,20 @@ internal static partial class MultiplayerSession
                 }
                 catch (System.Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
             }
+            else if (decodedPacket.Type == PacketType.TeamScores)
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var scores = TeamScoresPacket.Read(ref reader);
+                    var peer = GetPeer(senderId);
+                    GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
+                    {
+                        if (peer != null && ReferenceEquals(peer, GetPeer(senderId))) ScoreboardSystem.ReceiveTeamScores(senderId, scores);
+                    });
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
             else if (decodedPacket.Type == PacketType.Observer)
             {
                 if (!AllowObserver) continue;
@@ -794,9 +808,10 @@ internal static partial class MultiplayerSession
                 var reader = new PacketReader(decodedPacket.Payload);
                 var chat = ChatPacket.Read(ref reader);
                 var chatKey = ((long)senderId << 32) | (uint)chat.MessageId;
-                var system = chat.IsSystem;
+                var system = chat.IsSystem && senderId == hostPeerId;
                 var text = chat.Text.Trim();
-                if (text.Length > 256) text = text.Substring(0, 256);
+                var limit = system ? 4096 : 256;
+                if (text.Length > limit) text = text.Substring(0, limit);
                 lock (statusLock)
                 {
                     if (!string.IsNullOrEmpty(text) && receivedChatIds.Add(chatKey))
@@ -1675,6 +1690,7 @@ internal static partial class MultiplayerSession
             BrutalModeEnabled = settings.BrutalModeEnabled;
             AllowObserver = settings.AllowObserver;
             TeamsEnabled = settings.Teams;
+            RacewarEnabled = settings.Teams && settings.Racewar;
             TeamsCfg = settings.TeamsCfg;
             StartingWeapon = settings.StartingWeapon;
             RespawnWeapon = settings.RespawnWeapon;
@@ -1716,7 +1732,8 @@ internal static partial class MultiplayerSession
         GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
         {
             if (socket != receiveSocket || isHost) return;
-            TeamSystem.Configure(settings.Teams, settings.TeamsCfg);
+            TeamSystem.Configure(settings.Teams, settings.TeamsCfg, settings.Racewar);
+            if (TeamSystem.Racewar) Send(new TeamPacket(localPeerId, ""), hostPeerId);
             try { SawTuner.Receive(settings.SawTunerRevision, settings.SawTuner, settings.SawTunerPlayers, settings.SawTunerNpcs); }
             catch (ArgumentException exception) { GunsawMultiplayerPlugin.LogInfo("Rejected SawTuner settings: " + exception.Message); }
         });

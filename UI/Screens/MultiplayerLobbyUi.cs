@@ -20,7 +20,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
     private TMP_Text template;
     private Button templateButton;
     private TMP_InputField nameInput, lobbyInput, maxPlayersInput, respawnInput, numberOfLivesInput, healthFactorInput, uhpValueInput, regenFactorInput, headlampRadiusInput, headlampAngleInput, initialScaleInput, serverInput;
-    private Toggle pvpToggle, grabToggle, downToggle, respawnToggle, autoRestartToggle, respawnAtStartToggle, playerCollisionsToggle, cheatsToggle, allowSwapToggle, allowScaleChangingToggle, allowObserverToggle, teamsToggle, noNpcsToggle, blackoutToggle, turnOffLampsToggle, restrictLightToggle, gunGameToggle, uniformHPToggle;
+    private Toggle pvpToggle, grabToggle, downToggle, respawnToggle, autoRestartToggle, respawnAtStartToggle, playerCollisionsToggle, cheatsToggle, allowSwapToggle, allowScaleChangingToggle, allowObserverToggle, teamsToggle, racewarToggle, noNpcsToggle, blackoutToggle, turnOffLampsToggle, restrictLightToggle, gunGameToggle, uniformHPToggle;
     private TMP_InputField[] startingAmmoInputs, respawnAmmoInputs;
     private Button[] startingWeaponButtons, respawnWeaponButtons;
     private string? displayedStartingWeapons, displayedRespawnWeapons;
@@ -241,6 +241,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         SetToggle(allowScaleChangingToggle, viewingLobbySettings ? MultiplayerSession.AllowScaleChanging : plugin.lobbySettings.AllowScaleChanging);
         SetToggle(allowObserverToggle, viewingLobbySettings ? MultiplayerSession.AllowObserver : plugin.lobbySettings.AllowObserver);
         SetToggle(teamsToggle, viewingLobbySettings ? MultiplayerSession.TeamsEnabled : plugin.lobbySettings.Teams);
+        SetToggle(racewarToggle, viewingLobbySettings ? MultiplayerSession.RacewarEnabled : plugin.lobbySettings.Racewar);
         var teamValue = viewingLobbySettings ? MultiplayerSession.TeamsCfg : plugin.lobbySettings.TeamsCfg;
         if (displayedTeams != teamValue)
         {
@@ -346,6 +347,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         allowScaleChangingToggle.interactable = interactable;
         allowObserverToggle.interactable = interactable;
         teamsToggle.interactable = interactable;
+        racewarToggle.interactable = interactable;
     }
 
     internal bool SaveEditedLocalLevel(string originalCode, string levelName, string replacementCode)
@@ -592,6 +594,8 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         allowObserverToggle = CreateToggle(CreateSettingsRow(settings, nameof(LobbySettings.AllowObserver)), "ALLOW OBSERVER", Vector2.zero, new Vector2(520f, 40f), value => plugin.lobbySettings.AllowObserver = value);
         AddTooltip(allowObserverToggle.gameObject, "ALLOW OBSERVER: Allows the OBSERVER keyboard easter egg.");
         teamsToggle = CreateToggle(CreateSettingsRow(settings, nameof(LobbySettings.Teams)), "TEAMS", Vector2.zero, new Vector2(520f, 40f), value => plugin.lobbySettings.Teams = value);
+        racewarToggle = CreateToggle(CreateSettingsRow(settings, nameof(LobbySettings.Racewar)), "RACE WAR", Vector2.zero, new Vector2(520f, 40f), value => plugin.lobbySettings.Racewar = value);
+        AddTooltip(racewarToggle.gameObject, "RACE WAR: Automatically assigns players to teams by character species.");
         var teamsCfgRow = CreateSettingsRow(settings, nameof(LobbySettings.TeamsCfg));
         CreateText(teamsCfgRow, "TEAMS CFG", new Vector2(-185f, 0f), new Vector2(140f, 32f), 14);
         teamsEditorButton = CreateButton(teamsCfgRow, "EDIT", new Vector2(80f, 0f), new Vector2(330f, 36f));
