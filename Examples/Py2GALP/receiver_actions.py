@@ -125,8 +125,8 @@ register("Effect", "Destroy", frozenset(), proxy="effect")
 
 for property_name in ("Health", "Position", "Velocity", "Rotation", "AngularVelocity", "Mass", "GravityScale",
                       "Friction", "Bounciness", "PhysicsEnabled", *MODIFIERS, "Scale", "Color", "Opacity",
-                      "Visible", "CollisionEnabled", "Enabled", "MessageText"):
-    receivers = (PLAYER if property_name in MODIFIERS else PROP if property_name == "MessageText"
+                      "Visible", "CollisionEnabled", "Enabled", "MessageText", "InfoScreenText"):
+    receivers = (PLAYER if property_name in MODIFIERS else PROP if property_name in {"MessageText", "InfoScreenText"}
                  else ANY if property_name in {"Scale", "Color", "Opacity", "Visible", "Enabled"} else BODY)
     register("SetProperty", property_name, receivers, ("b",), method=f"set_{snake(property_name)}")
 
@@ -137,7 +137,7 @@ PROPERTY_GETTERS = {
         "IsGrounded", "IsInVehicle", "CurrentVehicle", "Team", "Name", "Species", "FacingDirection",
         "AimPosition", "AimDirection", "CurrentWeapon", "MagazineAmmo", "Inventory", "Tags", "IsGrabbed",
         "GrabbedBy", "IsCarried", "Carrier", "Kills", "Deaths", "Headshots", "LivesRemaining", *MODIFIERS,
-        "Scale", "Color", "Opacity", "Visible", "CollisionEnabled", "Enabled", "ObjectType", "UID", "MessageText",
+        "Scale", "Color", "Opacity", "Visible", "CollisionEnabled", "Enabled", "ObjectType", "UID", "MessageText", "InfoScreenText",
     )
 }
 PROPERTY_METHODS = {name.lower(): method for method, name in PROPERTY_GETTERS.items()}
@@ -150,7 +150,7 @@ GAME_PROPERTY_TYPES = {
                      "IsGrabbed", "IsCarried", "InputEnabled", "Invulnerable", "Visible", "CollisionEnabled",
                      "Enabled"), "Boolean"),
     **dict.fromkeys(("Position", "Velocity", "AimPosition", "AimDirection"), "Vector2"),
-    **dict.fromkeys(("Team", "Name", "Species", "CurrentWeapon", "ObjectType", "UID", "MessageText"), "String"),
+    **dict.fromkeys(("Team", "Name", "Species", "CurrentWeapon", "ObjectType", "UID", "MessageText", "InfoScreenText"), "String"),
     **dict.fromkeys(("MagazineAmmo", "Kills", "Deaths", "Headshots", "LivesRemaining"), "Integer"),
     **dict.fromkeys(("Inventory", "Tags"), "Array"),
     **dict.fromkeys(("CurrentVehicle", "GrabbedBy"), "EntityRef"),
@@ -158,7 +158,7 @@ GAME_PROPERTY_TYPES = {
 }
 
 PROPERTY_RECEIVERS = {
-    **dict.fromkeys(("UID", "MessageText"), PROP),
+    **dict.fromkeys(("UID", "MessageText", "InfoScreenText"), PROP),
     **dict.fromkeys(("IsObserver", "Inventory", "IsGrabbed", "GrabbedBy", "IsCarried", "Carrier",
                      "Kills", "Deaths", "Headshots", "LivesRemaining", *MODIFIERS), PLAYER),
     **dict.fromkeys(("Health", "MaxHealth", "IsAlive", "IsConscious", "Velocity", "AngularVelocity",

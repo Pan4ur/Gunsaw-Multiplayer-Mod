@@ -57,14 +57,14 @@ internal sealed partial class CustomPropEditorController
             }
             if (AdvancedLogicGameOperations.NormalizeOperation(definition.Kind, advanced.operation) == "NPCBYUID")
             {
-                MapNpcUid.ClearCopiedUids(editor);
+                MapPartUid.ClearCopiedUids(editor);
                 var npcs = new Dictionary<string, LevelPartGame>();
                 foreach (Transform child in editor.transform)
                 {
                     var component = child.GetComponent<LevelPartGame>();
                     if (component == null || !child.gameObject.activeSelf || component.part is not { } part || !MapNpcUid.IsNpc(part))
                         continue;
-                    npcs.Add(MapNpcUid.Read(part) ?? child.GetInstanceID().ToString(), component);
+                    npcs.Add(MapPartUid.Read(part) ?? child.GetInstanceID().ToString(), component);
                 }
                 OpenLogicPicker(marker, "Select a map NPC", npcs.Select(entry =>
                 {
@@ -74,14 +74,27 @@ internal sealed partial class CustomPropEditorController
                 }), value =>
                 {
                     var npc = npcs[value];
-                    if (npc != null) WriteUid(MapNpcUid.Assign(npc.part, LevelEditorReplication.ObjectId(npc)));
+                    if (npc != null) WriteUid(MapPartUid.Assign(npc.part, LevelEditorReplication.ObjectId(npc)));
                 }, submit: SubmitUid);
                 return;
             }
             var choices = markers.Where(other => other != null && other != marker && other.Definition != null)
                 .Select(other => (Name: string.IsNullOrEmpty(other.Instance.Name) ? other.Definition.DisplayName : other.Instance.Name,
                     Value: other.Instance.Uid));
-            OpenLogicPicker(marker, "Select a map prop", choices, WriteUid, submit: SubmitUid);
+            MapPartUid.ClearCopiedUids(editor);
+            var screens = editor.transform.Cast<Transform>().Where(child => child.gameObject.activeSelf)
+                .Select(child => child.GetComponent<LevelPartGame>())
+                .Where(component => component != null && component.part?.path == MapInfoScreens.Path)
+                .ToDictionary(component => MapPartUid.Read(component.part) ?? component.GetInstanceID().ToString());
+            OpenLogicPicker(marker, "Select a map prop", choices.Concat(screens.Select(entry =>
+            {
+                var position = entry.Value.transform.position;
+                return ($"Info Screen ({position.x:0.##}, {position.y:0.##})", entry.Key);
+            })), value =>
+            {
+                if (!screens.TryGetValue(value, out var screen)) WriteUid(value);
+                else if (screen != null) WriteUid(MapPartUid.Assign(screen.part, LevelEditorReplication.ObjectId(screen)));
+            }, submit: SubmitUid);
             return;
         }
         OpenReferencePicker(marker, field, value => field.Write(data, value));

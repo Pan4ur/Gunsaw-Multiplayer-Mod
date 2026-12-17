@@ -398,7 +398,7 @@ internal sealed partial class AdvancedLogicUnityWorld : IAdvancedLogicWorld
                 case "ANGULARVELOCITY": return new AdvancedLogicValue((double)motion.AngularVelocity);
             }
         }
-        if (property is "OBJECTTYPE" or "ENABLED" or "SCALE" or "UID" or "MESSAGETEXT" or "VISIBLE" or "COLLISIONENABLED" or "COLOR" or "OPACITY")
+        if (property is "OBJECTTYPE" or "ENABLED" or "SCALE" or "UID" or "MESSAGETEXT" or "INFOSCREENTEXT" or "VISIBLE" or "COLLISIONENABLED" or "COLOR" or "OPACITY")
             return GetEntityPresentationProperty(property, entity);
         if (property is "MASS" or "GRAVITYSCALE" or "ANGULARVELOCITY" or "PHYSICSENABLED" or "FRICTION" or "BOUNCINESS"
             || entity is not BodyScript)

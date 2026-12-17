@@ -2962,6 +2962,17 @@ class PropRef:
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#reading-and-changing-properties>`_
         """
         ...
+    def set_info_screen_text(self, value: str, /, *, on_error: Callable[[], None] = ...) -> None:
+        """Sets the text displayed by an Info Screen.
+
+        :param value: New value for the InfoScreenText property.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — Set Property, operation ``InfoScreenText``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#reading-and-changing-properties>`_
+        """
+        ...
     def set_message_text(self, value: str, /, *, on_error: Callable[[], None] = ...) -> None:
         """Sets the text of the message prop.
 
@@ -3021,6 +3032,17 @@ class PropRef:
         :returns: Value of the Enabled property, of type Boolean.
 
         Gunsaw prop — Game Property, operation ``Enabled``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#reading-and-changing-properties>`_
+        """
+        ...
+    def get_info_screen_text(self) -> str:
+        """Reads the text displayed by an Info Screen.
+
+        :returns: Value of the InfoScreenText property, of type String.
+
+        Available for PropRef.
+
+        Gunsaw prop — Game Property, operation ``InfoScreenText``.
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#reading-and-changing-properties>`_
         """
         ...
@@ -6906,6 +6928,20 @@ class Game:
 
         Gunsaw prop — Modify Variable, operation ``Max``.
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#startup-and-variables>`_
+        """
+        ...
+    def set_info_screen_text(self, *, target: Any = ..., value: Any = ..., arg3: Any = ..., on_error: Callable[[], None] = ..., **fields: Any) -> None:
+        """Sets the text displayed by an Info Screen.
+
+        :param target: Game reference to the target. Accepted types depend on the operation.
+        :param value: New value for the InfoScreenText property.
+        :param arg3: Extra prop field. Usually left empty for this operation.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :param fields: Extra keyword arguments or fields for the corresponding prop.
+        :returns: No game value is returned.
+
+        Gunsaw prop — Set Property, operation ``InfoScreenText``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#reading-and-changing-properties>`_
         """
         ...
     def set_message_text(self, *, target: Any = ..., value: Any = ..., arg3: Any = ..., on_error: Callable[[], None] = ..., **fields: Any) -> None:
@@ -12763,6 +12799,20 @@ class _CompactOperations:
         Availability in an imported script depends on the map layout.
 
         Gunsaw prop — Set Property, operation ``Mass``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#reading-and-changing-properties>`_
+        """
+        ...
+    def set_info_screen_text(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> Any:
+        """Sets the text displayed by an Info Screen.
+
+        :param alias: Source node name when configuring the map. Inside @game.control, supply the fields directly.
+        :param next_step: Name of the continuation route if the prop has that output.
+        :param otherwise: Name of the alternate route if the prop has that output.
+        :param fields: Keyword fields for the prop in the imported script.
+
+        Availability in an imported script depends on the map layout.
+
+        Gunsaw prop — Set Property, operation ``InfoScreenText``.
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#reading-and-changing-properties>`_
         """
         ...

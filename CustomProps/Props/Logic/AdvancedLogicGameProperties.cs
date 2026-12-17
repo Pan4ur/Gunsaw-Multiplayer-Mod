@@ -2,7 +2,7 @@ internal static class AdvancedLogicGameProperties
 {
     [Flags]
     internal enum Target { Player = 1, Body = 2, Entity = 4, Prop = 8 }
-    internal enum WriteMode { ReadOnly, HostPhysics, WorldPhysics, Offline, LegacyProp, OwnerCommand, Health, Enabled }
+    internal enum WriteMode { ReadOnly, HostPhysics, WorldPhysics, Offline, LegacyProp, OwnerCommand, Health, Enabled, InfoScreen }
 
     internal readonly struct Property(string name, AdvancedLogicType type, Target target,
         WriteMode write = WriteMode.ReadOnly, Target? writeTarget = null)
@@ -70,7 +70,8 @@ internal static class AdvancedLogicGameProperties
         new("Enabled", AdvancedLogicType.Boolean, Any, WriteMode.Enabled, Physical | Target.Prop),
         new("ObjectType", AdvancedLogicType.String, Any),
         new("UID", AdvancedLogicType.String, Target.Prop),
-        new("MessageText", AdvancedLogicType.String, Target.Prop, WriteMode.LegacyProp)
+        new("MessageText", AdvancedLogicType.String, Target.Prop, WriteMode.LegacyProp),
+        new("InfoScreenText", AdvancedLogicType.String, Target.Prop, WriteMode.InfoScreen)
     ];
 
     private static readonly Dictionary<string, Property> byName =

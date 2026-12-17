@@ -36,6 +36,19 @@ internal sealed partial class AdvancedLogicUnityWorld
                 if (match && CaptureEntity(transform).Entity is AdvancedLogicEntityRef reference)
                     yield return AdvancedLogicValue.Prop(reference);
             }
+            foreach (var screen in MapInfoScreens.Screens)
+            {
+                var root = screen.Root;
+                if (root == null || screen.Label == null || root.gameObject.scene.handle != scene) continue;
+                var match = operation switch
+                {
+                    "PROPSBYTYPE" => string.Equals(MapInfoScreens.Path, term, StringComparison.OrdinalIgnoreCase),
+                    "PROPSBYUID" => term.Length != 0 && string.Equals(screen.Uid, term, StringComparison.OrdinalIgnoreCase),
+                    _ => HasTag(root, term)
+                };
+                if (match && CaptureEntity(root).Entity is AdvancedLogicEntityRef reference)
+                    yield return AdvancedLogicValue.Prop(reference);
+            }
             yield break;
         }
 
@@ -137,8 +150,12 @@ internal sealed partial class AdvancedLogicUnityWorld
             case "SCALE": return new AdvancedLogicValue((double)entity.transform.localScale.x);
             case "UID" when entity is Transform transform && CustomPropEditorController.RuntimeProps.TryGetValue(transform, out var prop):
                 return new AdvancedLogicValue(prop.Uid);
+            case "UID" when MapInfoScreens.TryGet(entity, out var screen):
+                return new AdvancedLogicValue(screen.Uid);
             case "MESSAGETEXT" when entity.GetComponent<MessageRuntime>() is MessageRuntime message:
                 return new AdvancedLogicValue(message.RuntimeText);
+            case "INFOSCREENTEXT" when MapInfoScreens.TryGet(entity, out var screen) && screen.Label != null:
+                return new AdvancedLogicValue(screen.Label.text ?? "");
             case "VISIBLE":
                 var renderer = entity.GetComponentInChildren<Renderer>();
                 return new AdvancedLogicValue(renderer != null && renderer.enabled && renderer.gameObject.activeInHierarchy);
@@ -159,6 +176,7 @@ internal sealed partial class AdvancedLogicUnityWorld
     {
         if (entity is Transform transform && CustomPropEditorController.RuntimeProps.TryGetValue(transform, out var prop))
             return prop.TypeId;
+        if (MapInfoScreens.TryGet(entity, out _)) return MapInfoScreens.Path;
         var spawned = entity.GetComponentInParent<AdvancedSpawnedObject>();
         return spawned != null && spawned.Entity == entity ? spawned.Prefab.name : entity.GetType().Name;
     }

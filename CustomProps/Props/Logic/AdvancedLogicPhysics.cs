@@ -110,6 +110,13 @@ internal sealed partial class AdvancedLogicUnityWorld
     public AdvancedPlayerActionTicket? SetProperty(string property, AdvancedLogicValue target, AdvancedLogicValue value)
     {
         var descriptor = AdvancedLogicGameProperties.Require(property, write: true);
+        if (descriptor.Write == AdvancedLogicGameProperties.WriteMode.InfoScreen)
+        {
+            if (target.Type != AdvancedLogicType.PropRef)
+                throw new InvalidOperationException("InfoScreenText requires a PropRef.");
+            MapInfoScreens.SetText(ResolveEntity(target), value.String);
+            return null;
+        }
         if (descriptor.Write is AdvancedLogicGameProperties.WriteMode.LegacyProp or AdvancedLogicGameProperties.WriteMode.Enabled
             && target.Type == AdvancedLogicType.PropRef)
         {

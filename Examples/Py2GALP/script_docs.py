@@ -462,13 +462,14 @@ PROPERTY_DETAILS = {
     "Visible": "the object's visibility", "CollisionEnabled": "whether collisions are enabled for the object",
     "Enabled": "whether the object is enabled", "ObjectType": "the object's game type",
     "UID": "the object's map UID", "MessageText": "the text of the message prop",
+    "InfoScreenText": "the text displayed by an Info Screen",
 }
 PROPERTY_TARGETS = {
     **dict.fromkeys(("IsObserver", "Inventory", "IsGrabbed", "GrabbedBy", "IsCarried", "Carrier",
                      "Kills", "Deaths", "Headshots", "LivesRemaining", "SpeedMultiplier", "JumpMultiplier",
                      "GravityMultiplier", "DamageMultiplier", "DamageReceivedMultiplier", "InputEnabled",
                      "Invulnerable"), "Available for PlayerRef."),
-    **dict.fromkeys(("UID", "MessageText"), "Available for PropRef."),
+    **dict.fromkeys(("UID", "MessageText", "InfoScreenText"), "Available for PropRef."),
     **dict.fromkeys(("MaxHealth", "IsAlive", "IsConscious", "IsGrounded", "IsInVehicle", "CurrentVehicle",
                      "Team", "Species", "FacingDirection", "AimPosition", "AimDirection",
                      "CurrentWeapon", "MagazineAmmo"), "Available for a player or character body."),

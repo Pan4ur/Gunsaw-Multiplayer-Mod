@@ -87,6 +87,7 @@ internal static class PacketCodec
         PacketType.AdvancedInput => AdvancedInputPacket.Length,
         PacketType.AdvancedHud => AdvancedHudPacket.MaxLength,
         PacketType.AdvancedPresentation => AdvancedPresentationPacket.MaxLength,
+        PacketType.WorldInfoScreenText => WorldInfoScreenTextPacket.MaxLength,
         PacketType.Reliable => MaxPayloadLength + ReliablePacket.HeaderSize,
         _ => MaxPayloadLength
     };

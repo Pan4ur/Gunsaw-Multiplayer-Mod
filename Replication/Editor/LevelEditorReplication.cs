@@ -343,14 +343,14 @@ internal sealed class LevelEditorReplication : MonoBehaviour
         
         CustomPropEditorController.Ensure(editor).SynchronizeForReplication();
         var known = objects.Where(pair => pair.Value != null).ToDictionary(pair => pair.Value.GetInstanceID(), pair => pair.Key);
-        var npcUids = new HashSet<string>();
+        var partUids = new HashSet<string>();
         foreach (Transform child in editor.transform)
         {
             var component = child.GetComponent<LevelPartGame>();
             if (component == null || !child.gameObject.activeSelf) continue;
             if (!known.TryGetValue(component.GetInstanceID(), out var id)) id = Guid.NewGuid();
             objects[id] = component;
-            MapNpcUid.ClearCopiedUid(component.part, npcUids);
+            MapPartUid.ClearCopiedUid(component.part, partUids);
             var part = CopyPart(component.part);
             part.pos = child.position;
             part.rot = Mathf.Round(child.eulerAngles.z * 1000f) / 1000f % 360f;

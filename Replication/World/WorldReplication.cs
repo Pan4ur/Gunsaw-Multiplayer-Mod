@@ -279,6 +279,7 @@ public class WorldReplication : MonoBehaviour
                 ushort interactionPeer;
                 while (MultiplayerSession.TryTakeWorldInteraction(out interactionPeer, out interaction))
                     ApplyWorldInteraction(interactionPeer, interaction);
+                MapInfoScreens.SendChanges(MultiplayerSession.SnapshotEpoch);
                 MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.WorldInput, inputStarted);
                 return;
             }
@@ -288,10 +289,14 @@ public class WorldReplication : MonoBehaviour
             enviroment.UpdateButtonReactivationPrompt();
             MultiplayerPerformance.AddPhase(MultiplayerPerformancePhase.WorldZonePrompt, clientZonePromptStarted);
             var sceneEpoch = MultiplayerSession.CurrentSceneEpoch;
-            if (worldHistoryRequestedEpoch != sceneEpoch && PlayerScript.player?.bodyScript != null &&
-                SceneLoader.main?.isLoading != true &&
-                MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.WorldHistoryRequest, (uint)sceneEpoch), MultiplayerSession.HostPeerId))
-                worldHistoryRequestedEpoch = sceneEpoch;
+            if (worldHistoryRequestedEpoch != sceneEpoch && PlayerScript.player?.bodyScript != null && SceneLoader.main?.isLoading != true)
+            {
+                var screenCount = LogicTickService.IsLoadedMapEpoch(sceneEpoch, scene.handle) ? MapInfoScreens.Screens.Count : 0;
+                MultiplayerSession.PrepareInfoScreenChanges(sceneEpoch, screenCount);
+                if (MultiplayerSession.Send(new WorldInteractionPacket(InteractionType.WorldHistoryRequest, (uint)sceneEpoch), MultiplayerSession.HostPeerId))
+                    worldHistoryRequestedEpoch = sceneEpoch;
+            }
+            MapInfoScreens.Apply(MultiplayerSession.TakeInfoScreenChanges(sceneEpoch));
             WorldInteractionPacket remoteInteraction;
             while (MultiplayerSession.TryTakeWorldInteraction(out _, out remoteInteraction)) ApplyRemoteWorldInteraction(remoteInteraction);
 
@@ -1235,6 +1240,7 @@ public class WorldReplication : MonoBehaviour
             if (packet.TargetId != (uint)MultiplayerSession.SnapshotEpoch) return;
             nextSnapshot = 0f;
             nextFullWorldSnapshot = 0f;
+            MapInfoScreens.BeginSync(peerId);
             SendFullEnvironment(peerId);
             SendLampHistory(peerId);
             StationRuntime.SendHistory(peerId);

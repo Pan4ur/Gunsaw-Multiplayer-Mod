@@ -297,6 +297,16 @@ internal static partial class MultiplayerSession
                 var reader = new PacketReader(decodedPacket.Payload);
                 EnqueueLatestWorldEnvironment(senderId, WorldEnvironmentPacket.Read(ref reader));
             }
+            else if (!isHost && decodedPacket.Type == PacketType.WorldInfoScreenText && senderId == hostPeerId)
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    EnqueueInfoScreenChanges(WorldInfoScreenTextPacket.Read(ref reader));
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException)
+                { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
             else if (decodedPacket.Type == PacketType.DoorState && (isHost || senderId == hostPeerId))
             {
                 try
@@ -1356,6 +1366,9 @@ internal static partial class MultiplayerSession
         receivedSnapshotSequences.Clear();
         worldSnapshots.Clear();
         worldEnvironments.Clear();
+        infoScreenChanges.Clear();
+        infoScreenEpoch = null;
+        infoScreenCount = 0;
         doorStates.Clear();
         worldFires.Clear();
         worldExplosions.Clear();

@@ -74,5 +74,6 @@ internal enum PacketType : byte
     AdvancedPresentation = 0x4B,
     ControlledHit = 0x4C,
     AutoRespawn = 0x4D,
-    ControlledDeath = 0x4E
+    ControlledDeath = 0x4E,
+    WorldInfoScreenText = 0x4F
 }

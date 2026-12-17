@@ -105,7 +105,7 @@ internal static class CustomPropEditorSavePatch
     {
         var controller = CustomPropEditorController.Ensure(__instance);
         if (controller != null) controller.CommitColoredLampId();
-        MapNpcUid.ClearCopiedUids(__instance);
+        MapPartUid.ClearCopiedUids(__instance);
     }
 
     [HarmonyBefore(CustomPropEditorController.GPECCGuid)]
@@ -129,7 +129,7 @@ internal static class CustomPropEditorDuplicatePatch
     private static void Postfix(LevelEditor __instance)
     {
         if (!LevelEditorReplication.CanEdit) return;
-        MapNpcUid.ClearCopiedUids(__instance);
+        MapPartUid.ClearCopiedUids(__instance);
         var controller = CustomPropEditorController.Ensure(__instance);
         if (controller != null)
             controller.DuplicateSelected();
@@ -173,7 +173,7 @@ internal static class CustomPropEditorPastePatch
     private static void Postfix(LevelEditor __instance, PasteState? __state, bool __runOriginal)
     {
         if (!__runOriginal) return;
-        MapNpcUid.ClearCopiedUids(__instance);
+        MapPartUid.ClearCopiedUids(__instance);
         if (__state == null) return;
         LevelEditorPlusCompatibility.SelectPasted(__instance, __state.Created, __state.OnlyCustom);
         __instance.SetInfoText(__state.Clipboard.Count + " object(s) pasted.");
@@ -203,9 +203,17 @@ internal static class CustomPropRuntimeLoadPatch
         if (instantiateIndex < 0) throw new InvalidOperationException("Map part instantiation not found.");
         var loadPart = new CodeInstruction(codes[pathIndex - 1].opcode, codes[pathIndex - 1].operand);
         loadPart.MoveLabelsFrom(codes[instantiateIndex]);
-        codes[instantiateIndex].operand = AccessTools.Method(typeof(MapNpcUid), nameof(MapNpcUid.Instantiate));
+        codes[instantiateIndex].operand = AccessTools.Method(typeof(CustomPropRuntimeLoadPatch), nameof(Instantiate));
         codes.Insert(instantiateIndex, loadPart);
         return codes;
+    }
+
+    private static GameObject Instantiate(GameObject prefab, Vector3 position, Quaternion rotation, LevelPart part)
+    {
+        var spawned = UnityEngine.Object.Instantiate(prefab, position, rotation);
+        if (part.path == MapInfoScreens.Path) MapInfoScreens.Register(spawned, part);
+        else MapNpcUid.Register(spawned, part);
+        return spawned;
     }
 
     private static void Prefix(LevelLoader __instance)

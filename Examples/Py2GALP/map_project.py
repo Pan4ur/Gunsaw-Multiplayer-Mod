@@ -132,7 +132,7 @@ AUTHORED_ACTIONS = {
     "SetProperty": "Health Position Velocity Rotation AngularVelocity Mass GravityScale Friction Bounciness "
                    "PhysicsEnabled SpeedMultiplier JumpMultiplier GravityMultiplier DamageMultiplier "
                    "DamageReceivedMultiplier InputEnabled Invulnerable Scale Color Opacity Visible CollisionEnabled "
-                   "Enabled MessageText",
+                   "Enabled MessageText InfoScreenText",
     "Camera": "SetPosition FollowEntity SetZoom Shake Reset SmoothZoom SmoothPosition SmoothReset",
     "Hud": "Create Update Show Hide Destroy",
     "Sound": "Play Stop SetVolume SetPitch",
