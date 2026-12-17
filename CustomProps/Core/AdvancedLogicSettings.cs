@@ -91,8 +91,8 @@ internal sealed partial class CustomPropEditorController
                 {
                     if (definition.Kind == AdvancedLogicKind.Hud && (argumentCount == 0 && index == 4
                         || argumentCount < 2 && index is 3 or >= 7 and <= 12)) continue;
-                    if (definition.Kind == AdvancedLogicKind.Camera && index is 5 or 6
-                        && !registered.Id.StartsWith("SMOOTH", StringComparison.Ordinal)) continue;
+                    if (fields[index].DataBinding is { Name: nameof(AdvancedLogicData.cameraDuration) or nameof(AdvancedLogicData.cameraCurve) }
+                        && !AdvancedLogicNode.HasTransitionSettings(definition.Kind, registered.Id)) continue;
                     if (definition.Kind == AdvancedLogicKind.Sound && registered.Id != "PLAY" && index >= 7) continue;
                     if (definition.Kind == AdvancedLogicKind.Effect && registered.Id == "DESTROY" && index == 7) continue;
                     operationFields.Add(fields[index]);

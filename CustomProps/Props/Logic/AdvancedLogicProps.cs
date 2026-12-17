@@ -100,10 +100,7 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
             AdvancedLogicKind.Camera => [In, Operation("Operation", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.Camera)),
                 A("Recipient (null = all)"), B("Position, target, zoom or shake strength"),
                 Text("Shake duration", "Seconds, 0.05–3", nameof(AdvancedLogicData.c), d => d.c, (d, s) => d.c = s),
-                Text("Duration (seconds)", "0.05–30 seconds", nameof(AdvancedLogicData.cameraDuration), d => d.cameraDuration, (d, s) => d.cameraDuration = s,
-                    display: value => value ?? "1"),
-                ChoiceText("Curve", string.Join(", ", Enum.GetNames(typeof(CameraCurve))),
-                    nameof(AdvancedLogicData.cameraCurve), d => d.cameraCurve, (d, s) => d.cameraCurve = s, display: value => value ?? nameof(CameraCurve.EaseInOut)),
+                TransitionDuration(), TransitionCurve(),
                 Output("Queued"), Alternate("Error", "Execution ID")],
             AdvancedLogicKind.Sound => [In, Operation("Operation", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.Sound)),
                 Integer("Sound ID", "Nonnegative ID", nameof(AdvancedLogicData.presentationId), d => d.presentationId, (d, n) => d.presentationId = n, 0),
@@ -125,7 +122,8 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
             AdvancedLogicKind.PhysicsAction => [In, Operation("Action", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.PhysicsAction)), A("Entity"),
                 B("Vector, torque, target or Boolean"), Output("Done"), Alternate("Error", "Execution ID")],
             AdvancedLogicKind.NpcAction => [In, Operation("Action", AdvancedLogicGameOperations.Choices(AdvancedLogicKind.NpcAction)),
-                A("NPC"), B("Target, Boolean, team, position or weapon"), Output("Done"), Alternate("Error", "Execution ID")],
+                A("NPC"), B("Target, Boolean, team, position or weapon"), TransitionDuration(), TransitionCurve(),
+                Output("Done"), Alternate("Error", "Execution ID")],
             AdvancedLogicKind.EntityTemplate => [Integer("Template ID", "Nonnegative ID", nameof(AdvancedLogicData.templateId), d => d.templateId, (d, n) => d.templateId = n, -1),
                 Operation("Kind", "Crate, NPC"),
                 EntityPrefab(),
@@ -427,6 +425,8 @@ internal sealed class AdvancedLogicDefinition : CustomPropDefinition<AdvancedLog
     private static CustomPropField In => Integer("Execution In", "Execution ID", nameof(AdvancedLogicData.input), d => d.input, (d, n) => d.input = n, -1);
     private static CustomPropField Out => Output("Execution Out");
     private static CustomPropField Result => Integer("Value Out", "Value ID", nameof(AdvancedLogicData.result), d => d.result, (d, n) => d.result = n, -1);
+    private static CustomPropField TransitionDuration() => Text("Duration (seconds)", "0.05–30 seconds", nameof(AdvancedLogicData.cameraDuration), d => d.cameraDuration, (d, s) => d.cameraDuration = s, display: value => value ?? "1");
+    private static CustomPropField TransitionCurve() => ChoiceText("Curve", string.Join(", ", Enum.GetNames(typeof(CameraCurve))), nameof(AdvancedLogicData.cameraCurve), d => d.cameraCurve, (d, s) => d.cameraCurve = s, display: value => value ?? nameof(CameraCurve.EaseInOut));
     private static CustomPropField FunctionId => Integer("Function ID", "Nonnegative function identifier", nameof(AdvancedLogicData.functionId), d => d.functionId, (d, n) => d.functionId = n, -1);
     private static CustomPropField EventId => Integer("Event ID", "Nonnegative custom event identifier", nameof(AdvancedLogicData.eventId), d => d.eventId, (d, n) => d.eventId = n, -1);
     private static CustomPropField DetectorId => Integer("Detector ID", "ID configured in PlayerDetector", nameof(AdvancedLogicData.detectorId), d => d.detectorId, (d, n) => d.detectorId = n, -1);

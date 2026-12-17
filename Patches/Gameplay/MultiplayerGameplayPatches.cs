@@ -1656,7 +1656,8 @@ internal static class MultiplayerNpcTargetPatch
 [HarmonyPatch(typeof(BodyScript), nameof(BodyScript.SwitchDir))]
 internal static class AdvancedLogicNpcGuidanceFacingPatch
 {
-    private static bool Prefix(BodyScript __instance) => AdvancedLogicNpcMovement.CanTurn(__instance);
+    private static bool Prefix(BodyScript __instance) =>
+        AdvancedLogicNpcLook.CanTurn(__instance) ?? AdvancedLogicNpcMovement.CanTurn(__instance);
 }
 
 [HarmonyPatch(typeof(AIScript), "Update")]

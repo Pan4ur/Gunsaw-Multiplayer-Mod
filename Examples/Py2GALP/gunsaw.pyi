@@ -1449,6 +1449,64 @@ class NpcRef:
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#creating-objects>`_
         """
         ...
+    def look_at(self, position: Vector2, /, *, on_error: Callable[[], None] = ...) -> None:
+        """Locks the NPC's gaze on a world position and turns the NPC toward it.
+
+        :param position: World position to follow. A variable or value reference updates each logic tick.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAt``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_at_angle(self, angle: float, /, *, on_error: Callable[[], None] = ...) -> None:
+        """Locks the NPC's gaze at a world angle and turns the NPC toward it.
+
+        :param angle: World angle in degrees. Use 0 for right, 90 for up, and 180 for left.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngle``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_at_angle_smooth(self, angle: float, /, *, duration: float = ..., curve: str = ..., on_error: Callable[[], None] = ...) -> None:
+        """Smoothly turns the NPC's gaze to a world angle and holds it there.
+
+        :param angle: World angle in degrees. Use 0 for right, 90 for up, and 180 for left.
+        :param duration: Duration in seconds.
+        :param curve: Easing curve. Use Linear, EaseIn, EaseOut, or EaseInOut.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngleSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_at_smooth(self, position: Vector2, /, *, duration: float = ..., curve: str = ..., on_error: Callable[[], None] = ...) -> None:
+        """Smoothly turns the NPC's gaze toward a world position and keeps following it.
+
+        :param position: World position to follow. A variable or value reference updates each logic tick.
+        :param duration: Duration in seconds.
+        :param curve: Easing curve. Use Linear, EaseIn, EaseOut, or EaseInOut.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_unlock(self, *, on_error: Callable[[], None] = ...) -> None:
+        """Returns control of the NPC's gaze and facing to its normal behavior.
+
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookUnlock``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
     def move_to(self, position: Vector2, /, *, on_error: Callable[[], None] = ...) -> None:
         """Moves the NPC toward a position using direct movement.
 
@@ -2213,6 +2271,64 @@ class EntityRef:
 
         Gunsaw prop — Entity Action, operation ``Heal``.
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#creating-objects>`_
+        """
+        ...
+    def look_at(self, position: Vector2, /, *, on_error: Callable[[], None] = ...) -> None:
+        """Locks the NPC's gaze on a world position and turns the NPC toward it.
+
+        :param position: World position to follow. A variable or value reference updates each logic tick.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAt``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_at_angle(self, angle: float, /, *, on_error: Callable[[], None] = ...) -> None:
+        """Locks the NPC's gaze at a world angle and turns the NPC toward it.
+
+        :param angle: World angle in degrees. Use 0 for right, 90 for up, and 180 for left.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngle``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_at_angle_smooth(self, angle: float, /, *, duration: float = ..., curve: str = ..., on_error: Callable[[], None] = ...) -> None:
+        """Smoothly turns the NPC's gaze to a world angle and holds it there.
+
+        :param angle: World angle in degrees. Use 0 for right, 90 for up, and 180 for left.
+        :param duration: Duration in seconds.
+        :param curve: Easing curve. Use Linear, EaseIn, EaseOut, or EaseInOut.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngleSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_at_smooth(self, position: Vector2, /, *, duration: float = ..., curve: str = ..., on_error: Callable[[], None] = ...) -> None:
+        """Smoothly turns the NPC's gaze toward a world position and keeps following it.
+
+        :param position: World position to follow. A variable or value reference updates each logic tick.
+        :param duration: Duration in seconds.
+        :param curve: Easing curve. Use Linear, EaseIn, EaseOut, or EaseInOut.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def look_unlock(self, *, on_error: Callable[[], None] = ...) -> None:
+        """Returns control of the NPC's gaze and facing to its normal behavior.
+
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookUnlock``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
         """
         ...
     def move_to(self, position: Vector2, /, *, on_error: Callable[[], None] = ...) -> None:
@@ -5714,6 +5830,76 @@ class Game:
         :returns: No game value is returned.
 
         Gunsaw prop — NPC Action, operation ``ClearTarget``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at(self, *, npc: Any = ..., position: Any = ..., extra_value: Any = ..., on_error: Callable[[], None] = ..., **fields: Any) -> None:
+        """Locks the NPC's gaze on a world position and turns the NPC toward it.
+
+        :param npc: NpcRef or EntityRef for the NPC body.
+        :param position: World position to follow. A variable or value reference updates each logic tick.
+        :param extra_value: Extra prop field. Usually left empty for this operation.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :param fields: Extra keyword arguments or fields for the corresponding prop.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAt``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at_angle(self, *, npc: Any = ..., angle: Any = ..., extra_value: Any = ..., on_error: Callable[[], None] = ..., **fields: Any) -> None:
+        """Locks the NPC's gaze at a world angle and turns the NPC toward it.
+
+        :param npc: NpcRef or EntityRef for the NPC body.
+        :param angle: World angle in degrees. Use 0 for right, 90 for up, and 180 for left.
+        :param extra_value: Extra prop field. Usually left empty for this operation.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :param fields: Extra keyword arguments or fields for the corresponding prop.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngle``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at_angle_smooth(self, *, npc: Any = ..., angle: Any = ..., extra_value: Any = ..., on_error: Callable[[], None] = ..., **fields: Any) -> None:
+        """Smoothly turns the NPC's gaze to a world angle and holds it there.
+
+        :param npc: NpcRef or EntityRef for the NPC body.
+        :param angle: World angle in degrees. Use 0 for right, 90 for up, and 180 for left.
+        :param extra_value: Extra prop field. Usually left empty for this operation.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :param fields: Extra keyword arguments or fields for the corresponding prop.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngleSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at_smooth(self, *, npc: Any = ..., position: Any = ..., extra_value: Any = ..., on_error: Callable[[], None] = ..., **fields: Any) -> None:
+        """Smoothly turns the NPC's gaze toward a world position and keeps following it.
+
+        :param npc: NpcRef or EntityRef for the NPC body.
+        :param position: World position to follow. A variable or value reference updates each logic tick.
+        :param extra_value: Extra prop field. Usually left empty for this operation.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :param fields: Extra keyword arguments or fields for the corresponding prop.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookAtSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_unlock(self, *, npc: Any = ..., value: Any = ..., extra_value: Any = ..., on_error: Callable[[], None] = ..., **fields: Any) -> None:
+        """Returns control of the NPC's gaze and facing to its normal behavior.
+
+        :param npc: NpcRef or EntityRef for the NPC body.
+        :param value: Extra prop field. Usually left empty for this operation.
+        :param extra_value: Extra prop field. Usually left empty for this operation.
+        :param on_error: Game function with no parameters to call through the prop's error output.
+        :param fields: Extra keyword arguments or fields for the corresponding prop.
+        :returns: No game value is returned.
+
+        Gunsaw prop — NPC Action, operation ``LookUnlock``.
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
         """
         ...
@@ -11664,6 +11850,76 @@ class _CompactOperations:
         Availability in an imported script depends on the map layout.
 
         Gunsaw prop — NPC Action, operation ``ClearTarget``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> Any:
+        """Locks the NPC's gaze on a world position and turns the NPC toward it.
+
+        :param alias: Source node name when configuring the map. Inside @game.control, supply the fields directly.
+        :param next_step: Name of the continuation route if the prop has that output.
+        :param otherwise: Name of the alternate route if the prop has that output.
+        :param fields: Keyword fields for the prop in the imported script.
+
+        Availability in an imported script depends on the map layout.
+
+        Gunsaw prop — NPC Action, operation ``LookAt``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at_angle(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> Any:
+        """Locks the NPC's gaze at a world angle and turns the NPC toward it.
+
+        :param alias: Source node name when configuring the map. Inside @game.control, supply the fields directly.
+        :param next_step: Name of the continuation route if the prop has that output.
+        :param otherwise: Name of the alternate route if the prop has that output.
+        :param fields: Keyword fields for the prop in the imported script.
+
+        Availability in an imported script depends on the map layout.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngle``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at_angle_smooth(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> Any:
+        """Smoothly turns the NPC's gaze to a world angle and holds it there.
+
+        :param alias: Source node name when configuring the map. Inside @game.control, supply the fields directly.
+        :param next_step: Name of the continuation route if the prop has that output.
+        :param otherwise: Name of the alternate route if the prop has that output.
+        :param fields: Keyword fields for the prop in the imported script.
+
+        Availability in an imported script depends on the map layout.
+
+        Gunsaw prop — NPC Action, operation ``LookAtAngleSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_at_smooth(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> Any:
+        """Smoothly turns the NPC's gaze toward a world position and keeps following it.
+
+        :param alias: Source node name when configuring the map. Inside @game.control, supply the fields directly.
+        :param next_step: Name of the continuation route if the prop has that output.
+        :param otherwise: Name of the alternate route if the prop has that output.
+        :param fields: Keyword fields for the prop in the imported script.
+
+        Availability in an imported script depends on the map layout.
+
+        Gunsaw prop — NPC Action, operation ``LookAtSmooth``.
+        `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
+        """
+        ...
+    def npc_look_unlock(self, alias: str = ..., *, next_step: str | None = ..., otherwise: str | None = ..., **fields: Any) -> Any:
+        """Returns control of the NPC's gaze and facing to its normal behavior.
+
+        :param alias: Source node name when configuring the map. Inside @game.control, supply the fields directly.
+        :param next_step: Name of the continuation route if the prop has that output.
+        :param otherwise: Name of the alternate route if the prop has that output.
+        :param fields: Keyword fields for the prop in the imported script.
+
+        Availability in an imported script depends on the map layout.
+
+        Gunsaw prop — NPC Action, operation ``LookUnlock``.
         `Gunsaw reference <https://github.com/Pan4ur/Gunsaw-Multiplayer-Mod/wiki/Advanced-Logic-Props-EN#physics-and-npcs>`_
         """
         ...

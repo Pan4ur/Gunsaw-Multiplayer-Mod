@@ -137,7 +137,12 @@ internal static class AdvancedLogicGameOperations
             Action("SetAggression", [npc, new("Aggressive", Type.Boolean)]), Action("MoveTo", [npc, position]),
             Action("MoveToWithAI", [npc, position]),
             Action("StopMoving", [npc]), Action("SetWeapon", [npc, new("Weapon", Type.String)]),
-            Action("SetFacingDirection", [npc, new("Direction (-1 left, 1 right)", Type.Float)])
+            Action("SetFacingDirection", [npc, new("Direction (-1 left, 1 right)", Type.Float)]),
+            Action("LookAt", [npc, new("Look position (world)", Type.Vector2)]),
+            Action("LookAtAngle", [npc, new("Look angle (degrees, 0 right)", Type.Float)]),
+            Action("LookAtSmooth", [npc, new("Look position (world)", Type.Vector2)]),
+            Action("LookAtAngleSmooth", [npc, new("Look angle (degrees, 0 right)", Type.Float)]),
+            Action("LookUnlock", [npc])
         ]),
         [Kind.EntityAction] = new(2, 6, true,
         [

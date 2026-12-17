@@ -81,6 +81,10 @@ OPERATION_PREFIXES = {
 ACTION_OPERAND_NAMES = {
     "npc_move_to": {"b": "position"},
     "npc_move_to_with_ai": {"b": "position"},
+    "npc_look_at": {"b": "position"},
+    "npc_look_at_angle": {"b": "angle"},
+    "npc_look_at_smooth": {"b": "position"},
+    "npc_look_at_angle_smooth": {"b": "angle"},
     "npc_position": {"a": "npc", "b": "position"},
     "npc_set_target": {"b": "target"},
     "npc_set_ai_enabled": {"b": "enabled"},
@@ -120,7 +124,7 @@ def operation_method(kind, operation, *, legacy=False):
 
 AUTHORED_ACTIONS = {
     "NpcAction": "SetTarget ClearTarget SetAIEnabled SetTeam SetAggression MoveTo MoveToWithAI "
-                 "StopMoving SetWeapon SetFacingDirection",
+                 "StopMoving SetWeapon SetFacingDirection LookAt LookAtAngle LookAtSmooth LookAtAngleSmooth LookUnlock",
     "EntityAction": "Spawn Clone Destroy AddTag RemoveTag Damage Heal Activate Deactivate",
     "PlayerAction": "Damage Heal Kill GiveWeapon RemoveWeapon ClearInventory EquipWeapon SetAmmo SetLoadout "
                     "SetHealth ApplyImpulse ExitVehicle ChangeSpecies Respawn ChangeTeam GiveItem RemoveItem "

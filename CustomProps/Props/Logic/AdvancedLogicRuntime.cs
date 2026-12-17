@@ -126,6 +126,15 @@ internal sealed partial class AdvancedLogicRuntime
             TimerValue = timerValue;
             Id = id;
         }
+
+        internal Context(Context source) : this(source.EventNode, source.Id, source.EventArguments, source.TimerValue)
+        {
+            Root = source.Root;
+            Call = source.Call;
+            EventVariables = source.EventVariables;
+            Entries = source.Entries;
+            Characters = source.Characters;
+        }
     }
 
     private sealed class Invocation
@@ -615,6 +624,7 @@ internal sealed partial class AdvancedLogicRuntime
             if (resumingTick) DeferDebugSignals(debug!, legacy);
             else BeginTick(legacy, fixedDeltaTime, debug);
             RunTickContexts(debug);
+            if (world is AdvancedLogicUnityWorld && debug?.Paused != true) AdvancedLogicNpcLook.Refresh();
         }
         finally
         {
@@ -1189,7 +1199,11 @@ internal sealed partial class AdvancedLogicRuntime
                 var entity = Read(context, node.Arguments[0], 0);
                 var entityArgument = node.Arguments.Length > 1 ? Read(context, node.Arguments[1], 0) : default;
                 if (node.Kind == AdvancedLogicKind.PhysicsAction) World.ApplyPhysics(node.Operation, entity, entityArgument);
-                else if (node.Kind == AdvancedLogicKind.NpcAction) World.ApplyNpc(node.Operation, entity, entityArgument);
+                else if (node.Kind == AdvancedLogicKind.NpcAction)
+                {
+                    var follow = node.Operation is "LOOKAT" or "LOOKATSMOOTH" ? BindLookPosition(context, node.Arguments[1]) : null;
+                    World.ApplyNpc(node.Operation, entity, entityArgument, follow, (node.CameraDuration, node.CameraCurve));
+                }
                 else
                 {
                     if (node.GameProperty.CanAwaitOwner && context.Pending.Count >= MaxFrames)
@@ -1695,6 +1709,18 @@ internal sealed partial class AdvancedLogicRuntime
     {
         if (context.Entries >= MaxInvocationEntries) throw new InvalidOperationException("Execution storage limit reached.");
         context.Entries++;
+    }
+
+    private Func<AdvancedLogicValue>? BindLookPosition(Context context, AdvancedLogicInput input)
+    {
+        if (!input.Reference.HasValue && input.Variable == null) return null;
+        var scope = new Context(context);
+        return () =>
+        {
+            if (operations >= MaxOperations) return default;
+            reads = 0;
+            return Read(scope, input, 0);
+        };
     }
 
     private AdvancedLogicValue Read(Context context, AdvancedLogicInput input, int depth)

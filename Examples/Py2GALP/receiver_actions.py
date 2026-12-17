@@ -66,9 +66,11 @@ for modifier in MODIFIERS:
              method=f"set_{snake(modifier)}", modifier=modifier)
 
 for operation in ("SetTarget", "SetAIEnabled", "SetTeam", "SetAggression", "MoveTo", "MoveToWithAI",
-                  "SetWeapon", "SetFacingDirection"):
+                  "SetWeapon", "SetFacingDirection", "LookAt", "LookAtAngle"):
     register("NpcAction", operation, NPC | ENTITY, ("b",))
-for operation in ("ClearTarget", "StopMoving"):
+for operation in ("LookAtSmooth", "LookAtAngleSmooth"):
+    register("NpcAction", operation, NPC | ENTITY, ("b",), options=(("duration", "cameraDuration"), ("curve", "cameraCurve")))
+for operation in ("ClearTarget", "StopMoving", "LookUnlock"):
     register("NpcAction", operation, NPC | ENTITY)
 
 register("EntityAction", "Destroy", ENTITY | NPC | PROP)

@@ -145,7 +145,7 @@ PARAMETERS = {
     "effect": "Nonnegative effect ID.",
     "asset": "Name of a sound or particle asset supported by the game.",
     "duration": "Duration in seconds.",
-    "curve": "Easing curve for a smooth camera transition.",
+    "curve": "Easing curve. Use Linear, EaseIn, EaseOut, or EaseInOut.",
     "strength": "Camera shake strength.",
     "zoom": "Camera zoom factor.",
 }
@@ -364,6 +364,11 @@ OPERATIONS_TEXT = {
         "StopMoving": "Stops the NPC's current movement command.",
         "SetWeapon": "Changes the NPC's weapon.",
         "SetFacingDirection": "Sets the direction the NPC faces.",
+        "LookAt": "Locks the NPC's gaze on a world position and turns the NPC toward it.",
+        "LookAtAngle": "Locks the NPC's gaze at a world angle and turns the NPC toward it.",
+        "LookAtSmooth": "Smoothly turns the NPC's gaze toward a world position and keeps following it.",
+        "LookAtAngleSmooth": "Smoothly turns the NPC's gaze to a world angle and holds it there.",
+        "LookUnlock": "Returns control of the NPC's gaze and facing to its normal behavior.",
     },
     "PhysicsAction": {
         "ApplyForce": "Applies force to a physics body.",
@@ -750,6 +755,10 @@ FIELD_DETAILS = {
         "MoveToWithAI": (PARAMETERS["position"],),
         "SetWeapon": ("Name of the NPC's weapon.",),
         "SetFacingDirection": ("Facing direction. Use -1 for left or 1 for right.",),
+        "LookAt": ("World position to follow. A variable or value reference updates each logic tick.",),
+        "LookAtAngle": ("World angle in degrees. Use 0 for right, 90 for up, and 180 for left.",),
+        "LookAtSmooth": ("World position to follow. A variable or value reference updates each logic tick.",),
+        "LookAtAngleSmooth": ("World angle in degrees. Use 0 for right, 90 for up, and 180 for left.",),
     },
     "EntityAction": {
         "Spawn": (PARAMETERS["position"],),

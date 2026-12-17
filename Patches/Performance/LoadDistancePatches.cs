@@ -18,11 +18,23 @@ internal static class MultiplayerObjectUnloaderPatch
 [HarmonyPatch(typeof(BodyScript), "FixedUpdate")]
 internal static class MultiplayerNpcBodyFixedUpdateCullPatch
 {
-    private static bool Prefix(BodyScript __instance)
+    private static bool Prefix(BodyScript __instance, out (bool Enabled, Vector2 Point)? __state)
     {
+        __state = null;
         if (!LoadDistanceSystem.ShouldTickNpc(__instance)) return false;
         AdvancedLogicNpcMovement.ApplyGuidance(__instance);
+        __state = AdvancedLogicNpcLook.Apply(__instance);
         return true;
+    }
+
+    private static Exception? Finalizer(BodyScript __instance, (bool Enabled, Vector2 Point)? __state, Exception? __exception)
+    {
+        if (__state is { } previous)
+        {
+            __instance.customLook = previous.Enabled;
+            __instance.customLookPos = previous.Point;
+        }
+        return __exception;
     }
 }
 

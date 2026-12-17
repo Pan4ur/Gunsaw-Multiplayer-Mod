@@ -49,7 +49,8 @@ internal interface IAdvancedLogicWorld
     AdvancedLogicRayHit Raycast(Vector2 origin, Vector2 direction, float distance, int layers);
     IEnumerable<AdvancedLogicValue> Overlap(Vector2 center, AdvancedLogicValue size, int layers);
     void ApplyPhysics(string operation, AdvancedLogicValue target, AdvancedLogicValue argument);
-    void ApplyNpc(string operation, AdvancedLogicValue target, AdvancedLogicValue argument);
+    void ApplyNpc(string operation, AdvancedLogicValue target, AdvancedLogicValue argument, Func<AdvancedLogicValue>? follow,
+        (float Duration, CameraCurve Curve) transition);
     AdvancedLogicValue Spawn(AdvancedLogicNode template, Vector2 position);
     AdvancedLogicValue Clone(AdvancedLogicValue target, Vector2 position);
     void DestroySpawned(AdvancedLogicValue target);

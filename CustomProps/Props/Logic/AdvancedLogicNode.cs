@@ -211,6 +211,10 @@ internal sealed class AdvancedLogicNode
     internal bool IsCollection => Kind is AdvancedLogicKind.Array or AdvancedLogicKind.Dictionary;
     internal bool ReadsCollection => Operation is "GET" or "LENGTH" or "CONTAINS" or "INDEXOF" or "GETORDEFAULT" or "CONTAINSKEY" or "COUNT";
 
+    internal static bool HasTransitionSettings(AdvancedLogicKind kind, string operation) =>
+        kind == AdvancedLogicKind.Camera && operation.StartsWith("SMOOTH", StringComparison.Ordinal)
+        || kind == AdvancedLogicKind.NpcAction && operation is "LOOKATSMOOTH" or "LOOKATANGLESMOOTH";
+
     internal AdvancedLogicNode(string source, AdvancedLogicKind kind, AdvancedLogicData data)
     {
         Source = source;
@@ -434,15 +438,15 @@ internal sealed class AdvancedLogicNode
             var outputs = new[] { data.result, data.indexResult, data.keyResult };
             Parameters = addonEvent.Arguments.Select((type, index) => new AdvancedLogicParameter("arg" + (index + 1), type, outputs[index])).ToArray();
         }
-        if (kind == AdvancedLogicKind.Camera && Operation.StartsWith("SMOOTH", StringComparison.Ordinal))
+        if (HasTransitionSettings(kind, Operation))
         {
             if (!float.TryParse(data.cameraDuration ?? "1", NumberStyles.Float, CultureInfo.InvariantCulture, out CameraDuration)
                 || !CameraTransition.ValidDuration(CameraDuration))
-                throw new InvalidOperationException("Camera duration must be between 0.05 and 30 seconds.");
+                throw new InvalidOperationException("Transition duration must be between 0.05 and 30 seconds.");
             var curve = data.cameraCurve?.Trim() ?? nameof(CameraCurve.EaseInOut);
             if (!Enum.TryParse(curve, true, out CameraCurve) || CameraCurve > CameraCurve.EaseInOut
                 || !string.Equals(CameraCurve.ToString(), curve, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Choose a valid camera curve.");
+                throw new InvalidOperationException("Choose a valid transition curve.");
         }
         if (kind is AdvancedLogicKind.Sound or AdvancedLogicKind.Effect)
         {

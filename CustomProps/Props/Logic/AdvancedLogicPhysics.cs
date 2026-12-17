@@ -512,6 +512,7 @@ internal sealed partial class AdvancedLogicUnityWorld
 
     internal void ClearPhysics()
     {
+        AdvancedLogicNpcLook.Clear();
         PruneJoints(clear: true);
         foreach (var relay in collisionRelays)
         {
@@ -537,7 +538,8 @@ internal sealed partial class AdvancedLogicUnityWorld
         expiredMaterials.Clear();
     }
 
-    public void ApplyNpc(string operation, AdvancedLogicValue target, AdvancedLogicValue argument)
+    public void ApplyNpc(string operation, AdvancedLogicValue target, AdvancedLogicValue argument, Func<AdvancedLogicValue>? follow,
+        (float Duration, CameraCurve Curve) transition)
     {
         var body = ResolveBody(target);
         if (!NpcReplication.IsNpc(body, PlayerScript.player?.bodyScript))
@@ -546,6 +548,20 @@ internal sealed partial class AdvancedLogicUnityWorld
             throw new InvalidOperationException("The host does not currently control this NPC.");
         if (!body.isAlive)
             throw new InvalidOperationException("NPC action requires a living body.");
+        switch (operation)
+        {
+            case "LOOKAT":
+            case "LOOKATSMOOTH":
+                AdvancedLogicNpcLook.LockPoint(body, argument.Vector, follow, transition);
+                return;
+            case "LOOKATANGLE":
+            case "LOOKATANGLESMOOTH":
+                AdvancedLogicNpcLook.LockAngle(body, argument.Number, transition);
+                return;
+            case "LOOKUNLOCK":
+                AdvancedLogicNpcLook.Unlock(body);
+                return;
+        }
         if (operation == "SETFACINGDIRECTION")
         {
             var direction = argument.Number;
