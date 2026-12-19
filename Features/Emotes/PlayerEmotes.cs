@@ -13,8 +13,7 @@ internal sealed class PlayerEmotes : MonoBehaviour
     private Emote active;
     private Dictionary<string, Track> activeTracks;
     private Emote lastEmote;
-    private WeaponPreset hiddenWeapon;
-    private int hiddenWeaponSlot;
+    private HolsteredWeapon hiddenWeapon;
     private float elapsed;
     private float bindFacing;
     private bool menu;
@@ -361,15 +360,13 @@ internal sealed class PlayerEmotes : MonoBehaviour
             : body.weapon.stats.slot == 0 ? "pistol" : "rifle";
         var (basePose, tracks) = emote.ForArmStance(stance);
         var hideWeapon = emote.hideWeapon || basePose == "unarmed";
-        Bind(body, emote.preserveTail, basePose);
-        if (hideWeapon && !body.unarmed && body.weapon && body.weapon.stats)
+        if (hideWeapon)
         {
-            hiddenWeapon = body.weapon.stats;
-            hiddenWeaponSlot = body.currentWeapon;
-            if (hiddenWeaponSlot >= 0 && hiddenWeaponSlot < body.weaponAmmos.Count)
-                body.weaponAmmos[hiddenWeaponSlot] = body.weapon.ammo;
-            body.ChangeToUnarmed();
+            hiddenWeapon = HolsteredWeapon.Hide(body);
+            if (body.Arms) body.Arms.rotation = Quaternion.identity;
+            PlayerWeaponPose.ApplyIdle(body);
         }
+        Bind(body, emote.preserveTail, basePose);
 
         foreach (var animator in new[] { body.BodyAnimator, body.ArmsAnimator }.Where(a => a).Distinct())
         {
@@ -401,6 +398,12 @@ internal sealed class PlayerEmotes : MonoBehaviour
         if (!rb || rb == body.rb || physics.ContainsKey(rb)) return;
         physics.Add(rb, rb.simulated);
         rb.simulated = false;
+    }
+
+    internal static void StopForCarry(BodyScript value)
+    {
+        if (instance && instance.Playing && instance.body == value)
+            instance.Stop();
     }
 
     internal static void ApplyLocalPose()
@@ -488,10 +491,10 @@ internal sealed class PlayerEmotes : MonoBehaviour
         foreach (var item in animators)
             if (item.Key)
                 item.Key.enabled = item.Value;
-        if (hiddenWeapon && body && body.isAlive && body.unarmed && hiddenWeaponSlot >= 0 && body.currentWeapon == hiddenWeaponSlot &&
-            hiddenWeaponSlot < body.weapons.Count && body.weapons[hiddenWeaponSlot] == hiddenWeapon)
-            body.ChangeWeapon(hiddenWeaponSlot);
-        hiddenWeapon = null;
+        hiddenWeapon.Restore(body);
+        if (recover) 
+            PlayerWeaponPose.ApplyIdle(body);
+        hiddenWeapon = default;
         limbs.Clear();
         physics.Clear();
         animators.Clear();

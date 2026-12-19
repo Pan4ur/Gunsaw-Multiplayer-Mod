@@ -8,9 +8,9 @@ internal sealed class PlayerCarryPair
     private bool pendingStart;
     private float pendingStartUntil;
     private bool localTargetActive;
-    private bool localCarrierArmsFrozen, localCarrierAnimatorWasEnabled, localCarrierWasFullControl;
-    private int localCarrierWeaponSlot = -1;
-    private bool restoreCarrierWeaponPending;
+    private BodyScript localCarrierBody;
+    private bool localCarrierAnimatorWasEnabled, localCarrierWasFullControl;
+    private HolsteredWeapon localCarrierWeapon;
     private readonly Dictionary<BodyScript, float> pickupCrouchUntil = new();
     private BodyScript collisionCarrier, collisionTarget;
     private readonly Dictionary<BodyScript, List<CarryBodyPart>> targetPoses = new();
@@ -53,6 +53,8 @@ internal sealed class PlayerCarryPair
         carrying = true;
         pendingStart = pending;
         pendingStartUntil = Time.unscaledTime + 2.5f;
+        if (IsLocalCarrier || IsLocalTarget)
+            PlayerEmotes.StopForCarry(PlayerScript.player?.bodyScript);
         StartPickupCrouch(BodyForPeer(carrierId));
     }
 
@@ -66,8 +68,6 @@ internal sealed class PlayerCarryPair
         ClearTargetPoses();
         ReleaseLocalTarget();
         RestoreCarrierPose();
-        if (restoreCarrierWeaponPending && PlayerScript.player?.bodyScript != null)
-            RestoreCarrierWeapon(PlayerScript.player.bodyScript);
         SetCarryCollision(false);
         pickupCrouchUntil.Clear();
     }
@@ -84,17 +84,10 @@ internal sealed class PlayerCarryPair
         var local = PlayerScript.player?.bodyScript;
         if (local == null) return;
         ApplyCarryCollision(local);
-        if (restoreCarrierWeaponPending && !IsLocalCarrier)
-            RestoreCarrierWeapon(local);
         if ((IsLocalCarrier || IsLocalTarget) && (!local.isAlive || (IsLocalCarrier && PropHuntSystem.IsProp(local)))) RequestStop();
 
         if (IsLocalCarrier)
         {
-            if (!local.unarmed)
-            {
-                if (localCarrierWeaponSlot < 0) localCarrierWeaponSlot = local.currentWeapon;
-                local.ChangeToUnarmed();
-            }
             ApplyCarrierPose(local, true);
             Prompt = "Press C to stop carrying player";
             if (!LogicTickService.HudCapturesInput && Input.GetKeyDown(KeyCode.C)) RequestStop();
@@ -433,12 +426,20 @@ anchor + (Vector2)(poseRotation * offset);
     private void ApplyCarrierPose(BodyScript body, bool localOwner)
     {
         if (body.Arms == null) return;
-        if (localOwner && !localCarrierArmsFrozen)
+        if (localOwner && localCarrierBody != body)
         {
-            localCarrierArmsFrozen = true;
+            RestoreCarrierPose();
+            localCarrierBody = body;
             localCarrierWasFullControl = body.controlState == BodyScript.RagdollState.FullControl;
             localCarrierAnimatorWasEnabled = body.ArmsAnimator != null && body.ArmsAnimator.enabled;
+            localCarrierWeapon = HolsteredWeapon.Hide(body);
+            PlayerWeaponPose.ApplyIdle(body);
             if (body.ArmsAnimator != null) body.ArmsAnimator.enabled = false;
+        }
+        else if (localOwner && !body.unarmed)
+        {
+            var weapon = HolsteredWeapon.Hide(body);
+            if (localCarrierWeapon.IsEmpty) localCarrierWeapon = weapon;
         }
         var torso = body.mainTorso != null ? body.mainTorso : body.rb;
         body.Arms.rotation = Quaternion.Euler(0f, 0f,
@@ -447,27 +448,22 @@ anchor + (Vector2)(poseRotation * offset);
 
     private void RestoreCarrierPose()
     {
-        if (!localCarrierArmsFrozen && localCarrierWeaponSlot < 0) return;
-        var local = PlayerScript.player?.bodyScript;
-        if (localCarrierArmsFrozen && local?.ArmsAnimator != null) local.ArmsAnimator.enabled = localCarrierAnimatorWasEnabled;
-        if (localCarrierArmsFrozen && local != null && localCarrierWasFullControl && local.isAlive)
-        {
-            local.EnterFullControl();
-            local.isCrouching = false;
-            local.crouchAmount = 0f;
-        }
-        localCarrierArmsFrozen = false;
-        localCarrierWasFullControl = false;
-        if (localCarrierWeaponSlot >= 0) restoreCarrierWeaponPending = true;
-    }
+        var body = localCarrierBody;
+        var weapon = localCarrierWeapon;
+        localCarrierBody = null;
+        localCarrierWeapon = default;
+        if (!body) return;
 
-    private void RestoreCarrierWeapon(BodyScript body)
-    {
-        restoreCarrierWeaponPending = false;
-        if (body.isAlive && localCarrierWeaponSlot >= 0 && body.weapons != null &&
-            localCarrierWeaponSlot < body.weapons.Count && body.weapons[localCarrierWeaponSlot] != null)
-            body.ChangeWeapon(localCarrierWeaponSlot);
-        localCarrierWeaponSlot = -1;
+        if (body.ArmsAnimator) body.ArmsAnimator.enabled = localCarrierAnimatorWasEnabled;
+        if (localCarrierWasFullControl && body.isAlive)
+        {
+            body.EnterFullControl();
+            body.isCrouching = false;
+            body.crouchAmount = 0f;
+        }
+        if (body == PlayerScript.player?.bodyScript)
+            weapon.Restore(body);
+        PlayerWeaponPose.ApplyIdle(body);
     }
 
     private void ReleaseLocalTarget()
