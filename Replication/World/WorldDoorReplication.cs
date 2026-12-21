@@ -191,11 +191,10 @@ internal sealed class WorldDoorReplication
                 continue;
             
             var next = Vector2.MoveTowards(body.position, target, door.speed * Time.fixedDeltaTime);
-            body.MovePosition(next);
+            body.velocity = (next - body.position) / Time.fixedDeltaTime;
          
             if ((next - target).sqrMagnitude <= 0.0001f)
             {
-                body.velocity = Vector2.zero;
                 body.angularVelocity = 0f;
                 door.GetComponent<AudioSource>().Let(it => it.Stop());
             }
