@@ -43,6 +43,7 @@ internal sealed class ArsenalRuntime : MonoBehaviour
     private ArsenalData data;
     private SpriteRenderer pickupPrompt;
     private readonly HashSet<ushort> suppliedPlayers = [];
+    internal string[] LastPurchase { get; set; } = [];
     internal float Radius => data == null ? 2.5f : Mathf.Max(0.5f, data.radius);
 
     internal void Configure(ArsenalData value)
@@ -220,7 +221,9 @@ internal sealed class ArsenalMenu : MonoBehaviour
             TextAlignmentOptions.Center);
         searchInput = CreateSearchInput(menu.transform);
         searchInput.onValueChanged.AddListener(value => RebuildTiles());
-        var exit = Button(menu.transform, "CLOSE", new Vector2(465f, -325f), new Vector2(220f, 54f));
+        var rebuy = Button(menu.transform, "REBUY", new Vector2(200f, -325f), new Vector2(220f, 54f));
+        rebuy.onClick.AddListener(Rebuy);
+        var exit = Button(menu.transform, "CLOSE", new Vector2(440f, -325f), new Vector2(220f, 54f));
         exit.onClick.AddListener(CloseAndEquip);
         menu.SetActive(false);
     }
@@ -477,6 +480,9 @@ internal sealed class ArsenalMenu : MonoBehaviour
         closedFrame = Time.frameCount;
         menu.SetActive(false);
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
+        if (!MultiplayerSession.GunGameEnabled && body != null && body.isAlive && arsenal != null)
+            arsenal.LastPurchase = weapons.Where(weapon => body.weapons.Any(equipped => equipped != null && equipped.name == weapon.name))
+                .Select(weapon => weapon.name).ToArray();
         if (!MultiplayerSession.GunGameEnabled && body != null && body.isAlive && (arsenal == null || arsenal.TryGrantAmmo()))
         {
             var amounts = arsenal == null ? new[] { 60, 60, 60, 60 } : arsenal.AmmoAmounts();
@@ -496,12 +502,35 @@ internal sealed class ArsenalMenu : MonoBehaviour
         Cursor.lockState = cursorLock;
     }
 
-    private void EquipSelected()
+    private void Rebuy()
+    {
+        if (MultiplayerSession.GunGameEnabled || arsenal == null) 
+            return;
+            
+        var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
+        if (body == null || !body.isAlive) 
+            return;
+            
+        var purchase = arsenal.LastPurchase;
+        if (purchase.Length == 0)
+            purchase = FindObjectsOfType<ArsenalRuntime>()
+                .FirstOrDefault(other => other != arsenal && other.LastPurchase.Length > 0)?
+                .LastPurchase ?? [];
+
+        foreach (var weapon in weapons.Where(weapon => purchase.Contains(weapon.name)))
+        {
+            selected = weapon;
+            EquipSelected(false);
+        }
+        UpdatePreview();
+    }
+
+    private void EquipSelected(bool toggle = true)
     {
         if (MultiplayerSession.GunGameEnabled || selected == null) return;
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
         if (body == null || !body.isAlive) return;
-        if (body.weapons.Count > selected.slot && body.weapons[selected.slot] == selected)
+        if (toggle && body.weapons.Count > selected.slot && body.weapons[selected.slot] == selected)
         {
             body.weapons[selected.slot] = null;
             body.weaponAmmos[selected.slot] = 0;
