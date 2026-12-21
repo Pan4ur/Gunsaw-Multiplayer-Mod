@@ -982,14 +982,13 @@ internal static class ClientNpcDeathPatch
             ScoreboardSystem.RecordHostPvpKill(killerPeerId, MultiplayerSession.LocalPeerId, weaponName, deathCause);
         if (MultiplayerSession.IsHosting && __instance.isPlayer && killerPeerId != 0)
             NetworkAvatarManager.RoutePlayerKillScreenEffect(killerPeerId);
-        if (!MultiplayerSession.IsHosting && __instance.isPlayer && killerPeerId != 0)
-            MultiplayerSession.Send(new PlayerKillPacket(killerPeerId, MultiplayerSession.CurrentSceneEpoch, weaponName, deathCause),
-                MultiplayerSession.HostPeerId);
         var killerName = killer == null ? NetworkAvatarManager.DamageSourceNameFor(__instance) : DeathDisplayName(killer);
-        var message = KillMessageService.Create(deathCause, victimName, killerName, weaponName);
-        MultiplayerHud.AddSystemMessage(message);
-        ChatPacket packet;
-        if (ChatService.TryCreate(message, true, out packet)) MultiplayerSession.Send(packet);
+        if (!MultiplayerSession.IsHosting && __instance.isPlayer)
+        {
+            MultiplayerSession.Send(new PlayerKillPacket(killerPeerId, MultiplayerSession.CurrentSceneEpoch, weaponName, deathCause, killerName ?? ""), MultiplayerSession.HostPeerId);
+            return;
+        }
+        KillMessageService.Announce(deathCause, victimName, killerName, weaponName);
     }
 
     private static string DeathDisplayName(BodyScript body)

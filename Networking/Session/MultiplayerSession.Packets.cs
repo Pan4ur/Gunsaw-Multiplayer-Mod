@@ -1500,7 +1500,7 @@ internal static partial class MultiplayerSession
         lock (statusLock)
         {
             peers.TryGet(packet.KillerId, out var killer);
-            if (killer == null && packet.KillerId != localPeerId) return;
+            if (killer == null && packet.KillerId != localPeerId && (packet.KillerId != 0 || packet.KillerName == null)) return;
             EnqueueEvent(playerKills, peerId, (packet, killer));
         }
     }

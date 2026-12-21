@@ -1267,6 +1267,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     internal static void ReviveRespawnBody(BodyScript body)
     {
         if (body == null) return;
+        ResetDeathAttribution(body);
         body.CurrentState = 0;
         body.controlState = BodyScript.RagdollState.FullControl;
         body.isAlive = true;

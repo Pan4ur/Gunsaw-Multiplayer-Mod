@@ -168,8 +168,13 @@ internal static class ScoreboardSystem
         PlayerKillPacket killPacket;
         while (MultiplayerSession.TryTakePlayerKill(out senderId, out killPacket))
         {
-            if (!MultiplayerSession.IsHost || senderId == 0 || killPacket.KillerId == 0 || killPacket.KillerId == senderId
+            if (!MultiplayerSession.IsHost || senderId == 0
                 || killPacket.Epoch is int epoch && epoch != MultiplayerSession.CurrentSceneEpoch) continue;
+            if (killPacket.KillerName != null)
+                KillMessageService.Announce(killPacket.Cause, MultiplayerSession.PlayerName(senderId), killPacket.KillerId == 0 ? killPacket.KillerName : MultiplayerSession.PlayerName(killPacket.KillerId), killPacket.Weapon);
+            
+            if (killPacket.KillerId == 0 || killPacket.KillerId == senderId)
+                continue;
             RecordHostKill(killPacket.KillerId, true);
             LogicTickService.PublishPlayerKill(killPacket.KillerId, senderId, killPacket.Weapon, killPacket.Cause);
             NetworkAvatarManager.RoutePlayerKillScreenEffect(killPacket.KillerId);

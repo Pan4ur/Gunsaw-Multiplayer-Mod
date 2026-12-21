@@ -1589,10 +1589,7 @@ internal sealed class NpcReplication : MonoBehaviour
         if (amount > 0.001f)
         {
             ScoreboardSystem.RecordLocalDamageDealt(amount);
-            var shooter = PlayerScript.player?.bodyScript;
-            var weapon = shooter != null ? NetworkAvatarManager.ActiveWeaponName(shooter) : "";
-            Instance.SendClientDamage(proxy.NetworkId, amount, critical,
-                AdvancedPlayerActionPacket.IsShortName(weapon) ? weapon : null);
+            Instance.SendClientDamage(proxy.NetworkId, amount, critical);
         }
         return true;
     }
@@ -1613,11 +1610,13 @@ internal sealed class NpcReplication : MonoBehaviour
         return true;
     }
 
-    private void SendClientDamage(string id, float amount, bool critical, string? weapon = null)
+    private void SendClientDamage(string id, float amount, bool critical)
     {
         if (MultiplayerSession.IsHost) return;
+        var shooter = PlayerScript.player?.bodyScript;
+        var weapon = shooter != null ? NetworkAvatarManager.ActiveWeaponName(shooter) : "";
         MultiplayerSession.Send(new NpcDamagePacket(WireId(id), amount, critical, NetworkAvatarManager.IsRozaShot,
-            weapon, MultiplayerSession.CurrentSceneEpoch), 1);
+            AdvancedPlayerActionPacket.IsShortName(weapon) ? weapon : null, MultiplayerSession.CurrentSceneEpoch), 1);
     }
 
     internal static bool BlockClientWeaponDrop(BodyScript body)
@@ -1660,7 +1659,7 @@ internal sealed class NpcReplication : MonoBehaviour
         if (!(amount > 0f) || !hostNpcs.TryGetValue(id, out body) || body == null || !body.isAlive) return;
         body.health -= amount;
         var source = NetworkAvatarManager.RemoteBodyForPeer(peerId);
-        if (source != null) NetworkAvatarManager.RecordDamageSource(body, source);
+        if (source != null) NetworkAvatarManager.RecordDamageSource(body, source, packet.Weapon ?? "");
         body.Damaged(packet.Critical);
         if (source != null && packet.Weapon is string weapon) LogicTickService.PublishWeaponHit(peerId, body, weapon);
         if (packet.IsRozaShot && body.temporarySlowdown < 0.5f)

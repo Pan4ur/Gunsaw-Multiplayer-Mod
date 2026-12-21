@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using static LocalPlayerReplication;
@@ -44,6 +45,8 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
     private static float nextTelekinesisSound;
     private static RocketProjectile activeRocketProjectile;
     private static BodyScript replicatedExplosionShooter;
+    private static WeaponPreset? replicatedExplosionWeapon;
+    private static readonly ConditionalWeakTable<Component, WeaponPreset> projectileWeapons = new();
     internal static ushort replicatedExplosionImpulseExclusionPeerId;
     private static int nextShotSpreadSeed;
     private static readonly HashSet<WebScript> localVelvetWebs = [];
@@ -338,6 +341,7 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
         internal BodyScript PreviousShooter;
         internal ShotState PreviousShotState;
         internal WeaponScript Weapon;
+        internal WeaponPreset? ExplosionWeapon;
         internal bool IsExplosion;
         internal int AmmoBefore;
         internal float CooldownBefore;
@@ -395,6 +399,11 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
 
     internal static void ConfigureProjectileCollisions(Component projectile, BodyScript shooter)
     {
+        if (projectile != null && activeShotState?.Weapon is WeaponScript weapon && weapon.body == shooter && weapon.stats != null)
+        {
+            projectileWeapons.Remove(projectile);
+            projectileWeapons.Add(projectile, weapon.stats);
+        }
         var player = PlayerScript.player;
         if (!IsConnected || (PvpEnabled && !TeamSystem.Enabled && !PropHuntSystem.Enabled) ||
             LocalPlayerReplication.Instance == null || projectile == null || player == null ||
@@ -419,6 +428,19 @@ internal sealed class NetworkAvatarManager : MonoBehaviour
         if (rocket != null) return rocket.origBody;
         var grenade = projectile.GetComponentInChildren<GrenadeScript>(true);
         return grenade == null ? null : grenade.origBody;
+    }
+
+    private static WeaponPreset? ProjectileWeapon(GameObject projectile)
+    {
+        if (projectile == null) 
+            return null;
+            
+        Component component = projectile.GetComponentInChildren<RocketProjectile>(true);
+        
+        if (component == null) 
+            component = projectile.GetComponentInChildren<GrenadeScript>(true);
+            
+        return component != null && projectileWeapons.TryGetValue(component, out var preset) ? preset : null;
     }
 
     internal static void CompleteWeaponShot(ShotState state, bool completed)
@@ -694,7 +716,8 @@ weapon != activeShotState.Weapon) return;
 
     internal static ShotState BeginMeleeAttack(BodyScript attacker)
     {
-        var state = new ShotState { PreviousShooter = currentShooter };
+        var state = new ShotState { PreviousShooter = currentShooter, PreviousShotState = activeShotState };
+        activeShotState = state;
         currentShooter = attacker;
         var player = PlayerScript.player;
         if (!IsConnected || (PvpEnabled && !TeamSystem.Enabled && !PropHuntSystem.Enabled && !NoPvpZoneRuntime.HasZones) ||
@@ -880,7 +903,8 @@ weapon != activeShotState.Weapon) return;
         {
             PreviousShooter = currentShooter,
             PreviousShotState = activeShotState,
-            IsExplosion = true
+            IsExplosion = true,
+            ExplosionWeapon = ProjectileWeapon(projectile) ?? replicatedExplosionWeapon
         };
         activeShotState = state;
         currentShooter = ProjectileOwner(projectile) ?? replicatedExplosionShooter;
@@ -933,10 +957,10 @@ weapon != activeShotState.Weapon) return;
         if (!localPlayerShot && !hostNpcShot)
             return;
        
-        var weapon = shooter == null ? null : shooter.weapon;
+        var weapon = ProjectileWeapon(projectile) ?? shooter.weapon?.stats;
         var trace = CaptureExplosionTrace(position);
         Send(new ProjectileImpactPacket(position.x, position.y,
-            NetworkAvatarUtilities.SpriteId(weapon == null || weapon.stats == null ? null : weapon.stats.sprite),
+            NetworkAvatarUtilities.SpriteId(weapon == null ? null : weapon.sprite),
             trace.HasBackgroundCrack, trace.BackgroundCrackRotation, trace.BackgroundCrackFlipX,
             trace.BackgroundCrackFlipY, trace.HasFloorCrack, trace.FloorCrackPosition.x,
             trace.FloorCrackPosition.y, trace.FloorCrackFlipX));
@@ -978,8 +1002,10 @@ weapon != activeShotState.Weapon) return;
             return false;
 
         var previousShooter = replicatedExplosionShooter;
+        var previousWeapon = replicatedExplosionWeapon;
         var previousExclusionPeerId = replicatedExplosionImpulseExclusionPeerId;
         replicatedExplosionShooter = shooter;
+        replicatedExplosionWeapon = preset;
         replicatedExplosionImpulseExclusionPeerId = senderId;
         try
         {
@@ -997,6 +1023,7 @@ weapon != activeShotState.Weapon) return;
         finally
         {
             replicatedExplosionShooter = previousShooter;
+            replicatedExplosionWeapon = previousWeapon;
             replicatedExplosionImpulseExclusionPeerId = previousExclusionPeerId;
         }
     }
@@ -1516,6 +1543,7 @@ weapon != activeShotState.Weapon) return;
     internal static void RecordNetworkPlayerDamageSource(BodyScript victim, PlayerDamagePacket packet)
     {
         if (victim == null) return;
+        var weaponName = DamageWeaponName(packet);
         var sourcePeer = GetPeer(packet.SourcePeerId);
         BodyScript? source = null;
         if (packet.SourcePeerId == LocalPeerId)
@@ -1523,9 +1551,24 @@ weapon != activeShotState.Weapon) return;
         else if (sourcePeer != null && replicas.TryGetValue(packet.SourcePeerId, out var replica) &&
                  replica != null && ReferenceEquals(replica.remotePeer, sourcePeer))
             source = replica.remoteBody;
-        if (source != null) SetDamageSource(victim, source, packet.SourceWeapon);
-        else SetDamageSourceName(victim, packet.SourceName, packet.SourceWeapon);
+        if (source != null) SetDamageSource(victim, source, weaponName);
+        else SetDamageSourceName(victim, packet.SourceName, weaponName);
         if (packet.SourcePeerId != 0) lastDamageSourcePeers[victim.GetInstanceID()] = (packet.SourcePeerId, sourcePeer);
+    }
+
+    private static string DamageWeaponName(PlayerDamagePacket packet)
+    {
+        if (AdvancedPlayerActionPacket.IsShortName(packet.SourceWeapon)) 
+            return packet.SourceWeapon;
+            
+        if (packet.Effect == PlayerDamageEffect.Wound && !string.IsNullOrEmpty(packet.WeaponSprite))
+        {
+            var preset = WeaponPresetProvider.FindWeaponPreset(packet.WeaponSprite);
+            if (preset != null && NetworkAvatarUtilities.SpriteId(preset.sprite) == packet.WeaponSprite)
+                return preset.name;
+        }
+        
+        return "";
     }
 
     private static string DamageSourceName(BodyScript source)
@@ -1659,7 +1702,13 @@ weapon != activeShotState.Weapon) return;
             finally { applyingNetworkPlayerDamage = false; }
         }
 
-        if (effectType == PlayerDamageEffect.Wound) ApplyNetworkWound(body, playerDamage, wasAlive);
+        if (effectType == PlayerDamageEffect.Wound)
+        {
+            if (wasAlive && playerDamage.BaseDamage > 0f)
+                beforeApply?.Invoke();
+                
+            ApplyNetworkWound(body, playerDamage, wasAlive);
+        }
     }
 
     private static void ApplyNetworkWound(BodyScript body, PlayerDamagePacket packet, bool wasAlive)
@@ -1829,16 +1878,9 @@ weapon != activeShotState.Weapon) return;
     {
         if (LogicTickService.NeedsHitControl || !PvpEnabled || body == null || TeamSystem.BlocksFriendlyDamage(senderId, LocalPeerId) ||
             NoPvpZoneRuntime.Protects(body, LocalPeerId)) return;
-        var source = senderId == LocalPeerId ? body : NetworkAvatarManager.RemoteBodyForPeer(senderId);
-        var exactWeapon = AdvancedPlayerActionPacket.IsShortName(packet.SourceWeapon) ? packet.SourceWeapon : null;
-        RecordDamageSource(body, source, exactWeapon);
-        if (packet.Effect != PlayerDamageEffect.Damage)
-        {
-            ApplyPlayerDamage(body, packet);
-            return;
-        }
-        ApplyPlayerDamage(body, PlayerDamagePacket.Damage(packet.Amount, packet.Critical,
-            sourcePeerId: senderId, sourceWeapon: exactWeapon ?? "", limbIndex: packet.LimbIndex));
+        var exactWeapon = DamageWeaponName(packet);
+        var damage = PlayerDamagePacket.Damage(packet.Amount, packet.Critical, true, senderId, PlayerName(senderId), exactWeapon, packet.LimbIndex);
+        ApplyPlayerDamage(body, packet.Effect == PlayerDamageEffect.Damage ? damage : packet, beforeApply: () => RecordNetworkPlayerDamageSource(body, damage));
     }
 
     internal static void ClearReplicaBloodEffects(BodyScript body)
@@ -1919,8 +1961,7 @@ weapon != activeShotState.Weapon) return;
         var explosion = activeShotState != null && activeShotState.IsExplosion;
         if (explosion) RecordEnvironmentalDeathCause(victim, PlayerDeathCause.Explosion);
         if (applyingNetworkPlayerDamage || currentShooter == null || currentShooter == victim) return;
-        SetDamageSource(victim, currentShooter,
-            explosion ? WeaponName(currentShooter.weapon) : ActiveWeaponName(currentShooter));
+        SetDamageSource(victim, currentShooter, ActiveWeaponName(currentShooter));
     }
 
     internal static void TryCreateLocalKillBloodSplat(BodyScript victim)
@@ -1985,6 +2026,7 @@ weapon != activeShotState.Weapon) return;
     internal static void SetDamageSource(BodyScript victim, BodyScript source, string weaponName)
     {
         var id = victim.GetInstanceID();
+        lastGrabSourceTimes.Remove(id);
         lastDamageSources[id] = source;
         lastDamageSourceNames.Remove(id);
         if (source != null && source == PlayerScript.player?.bodyScript)
@@ -2002,6 +2044,7 @@ weapon != activeShotState.Weapon) return;
     {
         if (victim == null) return;
         var id = victim.GetInstanceID();
+        lastGrabSourceTimes.Remove(id);
         lastDamageSources.Remove(id);
         lastDamageSourcePeers.Remove(id);
         if (string.IsNullOrWhiteSpace(sourceName)) lastDamageSourceNames.Remove(id);
@@ -2025,6 +2068,8 @@ weapon != activeShotState.Weapon) return;
 
     internal static string ActiveWeaponName(BodyScript source)
     {
+        if (source != null && activeShotState?.IsExplosion == true && source == currentShooter)
+            return activeShotState.ExplosionWeapon?.name ?? WeaponName(source == null ? null : source.weapon);
         return activeShotState != null && activeShotState.Weapon != null &&
             activeShotState.Weapon.body == source ? WeaponName(activeShotState.Weapon) : "";
     }
@@ -2039,18 +2084,8 @@ weapon != activeShotState.Weapon) return;
     {
         if (body == null) return;
         var id = body.GetInstanceID();
-        float damageTime;
         float grabTime;
         var hasGrabSource = lastGrabSourceTimes.TryGetValue(id, out grabTime) && Time.unscaledTime - grabTime <= 5f;
-        if (!lastDamageSourceTimes.TryGetValue(id, out damageTime) ||
-            (Time.unscaledTime - damageTime > 0.25f && !hasGrabSource))
-        {
-            lastDamageSources.Remove(id);
-            lastDamageSourceNames.Remove(id);
-            lastDamageSourcePeers.Remove(id);
-            lastDamageWeapons.Remove(id);
-            lastDamageSourceTimes.Remove(id);
-        }
 
         var hasRecentEnvironmentalCause =
             environmentalDeathCauses.TryGetValue(id, out var cause) &&
@@ -2068,12 +2103,16 @@ weapon != activeShotState.Weapon) return;
                 cause = PlayerDeathCause.Drowning;
             else if (body.oxygen <= 0.01f && body.forcedOxyLoss > 0)
                 cause = PlayerDeathCause.Suffocation;
-            else if (body.fallDamageCooldown > 0f)
+            else if (body.fallDamageCooldown > 0f && !applyingNetworkPlayerDamage && activeShotState?.Weapon == null)
                 cause = PlayerDeathCause.Fall;
         }
 
         if (hasGrabSource && cause == PlayerDeathCause.Fall)
             cause = PlayerDeathCause.Telekinesis;
+
+        var attributionSeconds = ResolveDamageSourcePeerId(id) != 0 && (cause is PlayerDeathCause.Unknown or PlayerDeathCause.Fall) ? 5f : 0.25f;
+        if (!lastDamageSourceTimes.TryGetValue(id, out var damageTime) || Time.unscaledTime - damageTime > attributionSeconds && !hasGrabSource)
+            ClearDamageSource(body);
 
         deathCauses[id] = cause;
     }
@@ -2123,11 +2162,7 @@ weapon != activeShotState.Weapon) return;
         var id = body.GetInstanceID();
         environmentalDeathCauses[id] = cause;
         environmentalDeathCauseTimes[id] = Time.unscaledTime;
-        lastDamageSources.Remove(id);
-        lastDamageSourceNames.Remove(id);
-        lastDamageSourcePeers.Remove(id);
-        lastDamageWeapons.Remove(id);
-        lastDamageSourceTimes.Remove(id);
+        ClearDamageSource(body);
     }
 
     internal static PlayerDeathCause DeathCauseFor(BodyScript body)
@@ -2182,17 +2217,20 @@ weapon != activeShotState.Weapon) return;
         var id = victim.GetInstanceID();
         if (victim.isAlive)
         {
-            announcedDeaths.Remove(id);
-            deathCauses.Remove(id);
-            lastDamageSources.Remove(id);
-            lastDamageSourceNames.Remove(id);
-            lastDamageWeapons.Remove(id);
-            lastDamageSourceTimes.Remove(id);
-            environmentalDeathCauses.Remove(id);
-            environmentalDeathCauseTimes.Remove(id);
+            ResetDeathAttribution(victim);
             return false;
         }
         return announcedDeaths.Add(id);
+    }
+
+    internal static void ResetDeathAttribution(BodyScript body)
+    {
+        var id = body.GetInstanceID();
+        announcedDeaths.Remove(id);
+        deathCauses.Remove(id);
+        ClearDamageSource(body);
+        environmentalDeathCauses.Remove(id);
+        environmentalDeathCauseTimes.Remove(id);
     }
 
     internal static string RemoteNameTag(BodyScript body)
@@ -2496,11 +2534,9 @@ weapon != activeShotState.Weapon) return;
             {
                 if (playerDamage.HasPlayerSource && TeamSystem.BlocksFriendlyDamage(playerDamage.SourcePeerId, LocalPeerId))
                     continue;
-                if (playerDamage.HasPlayerSource)
-                    RecordNetworkPlayerDamageSource(player.bodyScript, playerDamage);
-                else
-                    SetDamageSourceName(player.bodyScript, playerDamage.SourceName, playerDamage.SourceWeapon);
-                ApplyPlayerDamage(player.bodyScript, playerDamage);
+                var damage = playerDamage;
+                var victim = player.bodyScript;
+                ApplyPlayerDamage(victim, damage, beforeApply: damage.Effect == PlayerDamageEffect.Wound && !damage.HasPlayerSource ? null : () => RecordNetworkPlayerDamageSource(victim, damage));
             }
 
             while (TryTakePvpDamage(out senderId, out var pvpDamage))

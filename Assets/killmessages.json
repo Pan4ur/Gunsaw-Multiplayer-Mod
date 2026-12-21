@@ -19,6 +19,27 @@
       ]
     },
     {
+      "name": "player_fall",
+      "messages": [
+        "%killer% sent %player% flying with %weapon% and the ground finished the job.",
+        "%player% survived %killer%'s %weapon%, but not the landing.",
+        "%player% was reduced to a heap of broken bones after being hit by %killer% with %weapon%.",
+        "%killer% knocked %player% to their death using %weapon%.",
+        "%player% was introduced to the floor at high speed by %killer%'s %weapon%."
+      ]
+    },
+    {
+      "name": "player_fall_no_weapon",
+      "messages": [
+        "%killer% sent %player% flying and the ground did the rest.",
+        "%player% was introduced to the floor at high speed by %killer%.",
+        "%killer% knocked %player% into a fatal landing.",
+        "%player% fell while fighting the %killer%.",
+        "%killer% gave %player% a crash course in gravity.",
+        "%player% was splattered against the ground by %killer%."
+      ]
+    },
+    {
       "name": "fire",
       "messages": [
         "%player% burned apart.",
@@ -191,6 +212,21 @@
       ]
     },
     {
+      "name": "player_kill_no_weapon",
+      "messages": [
+        "%killer% pummeled %player% to death.",
+        "%player% was reduced to a crumpled pile by %killer%.",
+        "%killer% pulverized %player%.",
+        "%killer% broke %player% into several pieces.",
+        "%player% was utterly wrecked by %killer%.",
+        "%killer% smashed %player% into bloody pulp.",
+        "%killer% rearranged %player%'s skeleton.",
+        "%player% became a heap of broken bones courtesy of %killer%.",
+        "%killer% demolished %player%.",
+        "%player% was beaten into a jittering flesh heap by %killer%."
+      ]
+    },
+    {
       "name": "eaten_by_dune",
       "messages": [
         "%player% was eaten by %killer%.",
@@ -207,6 +243,15 @@
         "%player% was crushed by %killer%'s telekinesis.",
         "%killer% abused telekinesis on %player%.",
         "%killer% hurled %player% to their death with telekinesis."
+      ]
+    },
+    {
+      "name": "unknown",
+      "messages": [
+        "%player% died.",
+        "%player% met an unfortunate end.",
+        "%player% ceased to function.",
+        "%player% was crushed or something like that."
       ]
     }
   ]
