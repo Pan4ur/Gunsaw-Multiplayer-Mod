@@ -747,9 +747,26 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
 
             var namePrefix = input.Substring(separator).TrimStart();
             foreach (var peerId in MultiplayerSession.PeerIds())
-                AddPlayerSuggestion(MultiplayerSession.PlayerName(peerId), commandName, namePrefix);
+                AddPlayerSuggestion(MultiplayerSession.PlayerName(peerId), commandName + " ", namePrefix);
+            return;
         }
-        else if (input.Contains(':'))
+
+        var mentionPosition = input.LastIndexOf('@');
+        if (mentionPosition >= 0 && (mentionPosition == 0 || !char.IsLetterOrDigit(input[mentionPosition - 1]) && input[mentionPosition - 1] != '_' && input[mentionPosition - 1] != '@'))
+        {
+            var namePrefix = input.Substring(mentionPosition + 1);
+            chatAutocompletePosition = mentionPosition;
+            
+            foreach (var peerId in MultiplayerSession.PeerIds())
+                AddPlayerSuggestion(SanitizeName(MultiplayerSession.PlayerName(peerId)), "@", namePrefix);
+           
+            AddPlayerSuggestion(localName, "@", namePrefix);
+           
+            if (chatSuggestions.Count > 0) 
+                return;
+        }
+
+        if (input.Contains(':'))
         {
             var match = emojiRegex.Match(input);
             if (!match.Success) return;
@@ -774,11 +791,11 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         }
     }
 
-    private void AddPlayerSuggestion(string playerName, string commandName, string namePrefix)
+    private void AddPlayerSuggestion(string playerName, string prefix, string namePrefix)
     {
         if (string.IsNullOrEmpty(playerName) ||
             !playerName.StartsWith(namePrefix, StringComparison.OrdinalIgnoreCase)) return;
-        var suggestion = commandName + " " + playerName;
+        var suggestion = prefix + playerName;
         if (!chatSuggestions.Contains(suggestion)) chatSuggestions.Add(suggestion);
     }
 
@@ -787,8 +804,8 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         if (chatSuggestions.Count == 0) return;
         var chatInput = ChatInput.Substring(0, chatAutocompletePosition);
         chatInput += chatSuggestions[0];
-        if (string.Equals(chatInput, "/tp", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(chatInput, "/ban", StringComparison.OrdinalIgnoreCase)) chatInput += " ";
+        if (chatSuggestions[0].StartsWith("@", StringComparison.Ordinal) || string.Equals(chatInput, "/tp", StringComparison.OrdinalIgnoreCase) || string.Equals(chatInput, "/ban", StringComparison.OrdinalIgnoreCase)) 
+            chatInput += " ";
         ChatInput = chatInput;
         SetChatCaretPosition(ChatInput.Length);
     }
@@ -805,6 +822,8 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
             Clock = DateTime.Now.ToString("HH:mm")
         };
         if (string.IsNullOrEmpty(entry.Message)) return;
+        entry.DisplayMessage = ChatLinks.Format(entry.Message, localName, MultiplayerSession.PeerIds()
+                                        .Select(peerId => SanitizeName(MultiplayerSession.PlayerName(peerId))));
         history.Add(entry);
         
         while (history.Count > 80) 
@@ -916,6 +935,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
     {
         internal string Sender;
         internal string Message;
+        internal string DisplayMessage;
         internal bool Local;
         internal ushort PeerId;
         internal float CreatedAt;

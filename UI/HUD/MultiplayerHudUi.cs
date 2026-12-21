@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 internal sealed class MultiplayerHudUi : MonoBehaviour
 {
     private const float ChatMsgLifetime = 5f;
-    private static readonly Regex hexColorTagRegex = new(@"<color\s*=\s*#(?<rgb>[0-9a-f]{6})(?<alpha>[0-9a-f]{2})?\s*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex hexColorTagRegex = new(@"<(?<tag>color|mark)\s*=\s*#(?<rgb>[0-9a-f]{6})(?<alpha>[0-9a-f]{2})?\s*>", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private GameObject root, hostPanel, playersPanel, chatPanel, finalLeaderboardPanel;
     private TMP_Text template, playersText, chatText, chatHint, commandHints, statsText, spectatorText, spectatorHint, respawnText, activationText, finalLeaderboardHeader;
     private TMP_InputField input;
@@ -121,7 +121,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
             if (hud.ChatSuggestions.Count > 0)
                 commandHints.text = string.Join("    ", hud.ChatSuggestions);
             else
-                commandHints.text = "Type / to view the list of commands";
+                commandHints.text = "Type / for commands or @ to mention a player";
             
             if (!input.isFocused) input.ActivateInputField();
             if (input.text != hud.ChatInput)
@@ -828,7 +828,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
             var entry = entries[i];
             var age = now - entry.CreatedAt;
             if (!hud.ChatOpen && age > ChatMsgLifetime) continue;
-            var line = "[" + entry.Clock + "] " + entry.Sender + ": " + ChatLinks.Format(entry.Message);
+            var line = "[" + entry.Clock + "] " + entry.Sender + ": " + entry.DisplayMessage;
             var alpha = hud.ChatOpen ? 1f : MessageAlpha(age, ChatMsgLifetime);
             if (!hud.ChatOpen)
                 line = ApplyChatFade(line, alpha);
@@ -938,7 +938,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         {
             var srcAlpha = match.Groups["alpha"].Success ? int.Parse(match.Groups["alpha"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) : 255;
             var combinedAlpha = Mathf.RoundToInt(srcAlpha * fadeAlpha / 255f);
-            return "<color=#" + match.Groups["rgb"].Value + combinedAlpha.ToString("X2") + ">";
+            return "<" + match.Groups["tag"].Value + "=#" + match.Groups["rgb"].Value + combinedAlpha.ToString("X2") + ">";
         });
         return "<color=#FFFFFF" + fadeAlpha.ToString("X2") + ">" + fadedLine + "</color>";
     }

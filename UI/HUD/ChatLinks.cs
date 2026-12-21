@@ -2,19 +2,28 @@ using System.Text.RegularExpressions;
 
 internal static class ChatLinks
 {
-    private static readonly Regex urlRegex = new(@"<[^>]*>|(?<url>https?://[^\s<>""']+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private const string urlPattern = @"<[^>]*>|(?<url>https?://[^\s<>""']+)";
 
-    internal static string Format(string text)
+    internal static string Format(string text, string playerName, IEnumerable<string> otherPlayerNames)
     {
-        return urlRegex.Replace(text, match =>
+        var names = otherPlayerNames.Append(playerName)
+                                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                                    .OrderByDescending(name => name.Length)
+                                    .Select(Regex.Escape);
+                                    
+        var pattern = urlPattern + @"|(?<![\w@])@(?<mention>" + string.Join("|", names) + @")(?![\w-])";
+        return Regex.Replace(text, pattern, match =>
         {
+            if (match.Groups["mention"].Success)
+                return string.Equals(match.Groups["mention"].Value, playerName, StringComparison.OrdinalIgnoreCase) ? "<mark=#FFFF0066>" + match.Value + "</mark>" : match.Value;
+                
             if (!match.Groups["url"].Success) return match.Value;
             var url = match.Value.TrimEnd('.', ',', '!', '?', ';', ':');
             while (url.Length > 0 && IsUnmatchedClosingBracket(url))
                 url = url.Substring(0, url.Length - 1);
             if (!IsWebUrl(url)) return match.Value;
             return "<link=\"chat-url\"><color=#66BBFF><u>" + url + "</u></color></link>" + match.Value.Substring(url.Length);
-        });
+        }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
     internal static bool IsWebUrl(string text) =>
