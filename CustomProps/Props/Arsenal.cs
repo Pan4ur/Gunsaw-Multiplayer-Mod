@@ -87,7 +87,7 @@ internal sealed class ArsenalRuntime : MonoBehaviour
     private void Update()
     {
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
-        var nearby = body != null && body.isAlive && ((Vector2) (body.transform.position - transform.position)).sqrMagnitude <= Radius * Radius;
+        var nearby = !MultiplayerSession.GunGameEnabled && body != null && body.isAlive && ((Vector2) (body.transform.position - transform.position)).sqrMagnitude <= Radius * Radius;
         if (nearby)
             ArsenalMenu.NotifyNearby(this);
             
@@ -124,7 +124,7 @@ internal sealed class ArsenalMenu : MonoBehaviour
     private float previewScale;
     internal static bool IsOpen => instance != null && instance.menu != null && instance.menu.activeSelf;
     internal static bool BlocksPause => IsOpen || Time.frameCount == closedFrame;
-    internal static bool ConsumesWhineKey(KeyCode key) => key == KeyCode.B && (IsOpen || (instance != null && Time.unscaledTime <= instance.nearbyUntil));
+    internal static bool ConsumesWhineKey(KeyCode key) => !MultiplayerSession.GunGameEnabled && key == KeyCode.B && (IsOpen || (instance != null && Time.unscaledTime <= instance.nearbyUntil));
 
     internal static void NotifyNearby(ArsenalRuntime value)
     {
@@ -232,7 +232,7 @@ internal sealed class ArsenalMenu : MonoBehaviour
             return;
 
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
-        if (body == null || !body.isAlive)
+        if (MultiplayerSession.GunGameEnabled || body == null || !body.isAlive)
         {
             CloseAndEquip();
             return;
@@ -477,7 +477,7 @@ internal sealed class ArsenalMenu : MonoBehaviour
         closedFrame = Time.frameCount;
         menu.SetActive(false);
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
-        if (body != null && body.isAlive && (arsenal == null || arsenal.TryGrantAmmo()))
+        if (!MultiplayerSession.GunGameEnabled && body != null && body.isAlive && (arsenal == null || arsenal.TryGrantAmmo()))
         {
             var amounts = arsenal == null ? new[] { 60, 60, 60, 60 } : arsenal.AmmoAmounts();
             for (var index = 0; index < amounts.Length; index++)
@@ -498,7 +498,7 @@ internal sealed class ArsenalMenu : MonoBehaviour
 
     private void EquipSelected()
     {
-        if (selected == null) return;
+        if (MultiplayerSession.GunGameEnabled || selected == null) return;
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
         if (body == null || !body.isAlive) return;
         if (body.weapons.Count > selected.slot && body.weapons[selected.slot] == selected)
