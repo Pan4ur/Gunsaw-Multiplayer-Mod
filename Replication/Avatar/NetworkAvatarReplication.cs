@@ -45,6 +45,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
     private ulong appliedWeaponSprite;
     private string appliedInventory = "";
     private VisualLayout remoteVisualLayout;
+    private bool receivedVisualState;
     private LineRenderer remoteLevitLine;
     private LineRenderer remoteCrystalTongueLine;
     private readonly RemoteLineInterpolation remoteLevitInterpolation = new();
@@ -356,6 +357,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
         targetOrder.Clear();
         receivedFirstSnapshot = false;
         receivedPlayerState = false;
+        receivedVisualState = false;
         appliedWeapon = -1;
         appliedWeaponSprite = 0UL;
         appliedInventory = "";
@@ -1929,9 +1931,22 @@ internal class NetworkAvatarReplication : MonoBehaviour
         remoteVisualLayout = GetVisualLayout(remoteVisualLayout, root);
         foreach (var rendererState in state.Renderers)
         {
+            var detachedHat = rendererState.Path.StartsWith(DetachedSeasonalHatPathPrefix, StringComparison.Ordinal);
+            var path = detachedHat ? rendererState.Path.Substring(DetachedSeasonalHatPathPrefix.Length) : rendererState.Path;
             SpriteRenderer renderer;
-            if (!remoteVisualLayout.RenderersByPath.TryGetValue(rendererState.Path, out renderer) || renderer == null)
+            if (!remoteVisualLayout.RenderersByPath.TryGetValue(path, out renderer) || renderer == null)
                 continue;
+            if (detachedHat)
+            {
+                if (!renderer.TryGetComponent<SantaHatScript>(out _) || !renderer.gameObject.activeSelf) continue;
+                if (receivedVisualState && renderer.enabled && renderer.gameObject.activeInHierarchy &&
+                    renderer.TryGetComponent<Rigidbody2D>(out _))
+                    ShowSeasonalHatFall(renderer);
+                renderer.gameObject.SetActive(false);
+                continue;
+            }
+            if (rendererState.Visible && !renderer.gameObject.activeSelf && renderer.TryGetComponent<SantaHatScript>(out _))
+                renderer.gameObject.SetActive(true);
             renderer.enabled = rendererState.Visible;
             renderer.color = rendererState.Color;
             renderer.flipX = rendererState.FlipX;
@@ -1958,6 +1973,27 @@ internal class NetworkAvatarReplication : MonoBehaviour
             if (sprite != null && expressions[index].head != null) expressions[index].head.sprite = sprite;
         }
         HideChildrenOfDisabledHeadAccessories(root);
+        receivedVisualState = true;
+    }
+
+    private static void ShowSeasonalHatFall(SpriteRenderer renderer)
+    {
+        var transform = renderer.transform;
+        var fallenHat = Instantiate(renderer.gameObject, transform.position, transform.rotation);
+        fallenHat.AddComponent<NetworkReplica>();
+        fallenHat.transform.localScale = transform.lossyScale;
+        foreach (var collider in fallenHat.GetComponentsInChildren<Collider2D>(true))
+            collider.enabled = false;
+        foreach (var sprite in fallenHat.GetComponentsInChildren<SpriteRenderer>(true))
+        {
+            var color = sprite.color;
+            color.a = 1f;
+            sprite.color = color;
+        }
+        var body = fallenHat.GetComponent<Rigidbody2D>();
+        body.bodyType = RigidbodyType2D.Dynamic;
+        body.simulated = true;
+        Destroy(fallenHat, 10f);
     }
 
     private void ApplyScarfState(PlayerSnapshotScarfState state)

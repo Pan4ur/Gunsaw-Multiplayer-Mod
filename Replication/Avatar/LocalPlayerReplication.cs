@@ -40,6 +40,14 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     internal static byte PositionRevision { get; private set; }
 
     internal static void MarkPositionChanged() => PositionRevision = unchecked((byte)(PositionRevision + 1));
+
+    internal static void RefreshSeasonalHatVisual()
+    {
+        if (Instance == null) return;
+        if (Instance.localVisualLayout != null) Instance.localVisualLayout.NextValidation = 0f;
+        Instance.nextVisualState = 0f;
+    }
+
     internal ushort outgoingGrabPeerId;
     private GrabCommand incomingGrab;
     private float incomingGrabUntil;
@@ -261,6 +269,8 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
             var path = layout.RendererPaths != null && index < layout.RendererPaths.Length
                 ? layout.RendererPaths[index] ?? ""
                 : "";
+            if (renderer != null && renderer.gameObject.name == DetachedSeasonalHatSlot)
+                path = DetachedSeasonalHatPathPrefix + path;
             rendererStates[index] = renderer == null
                 ? new RendererVisualState(path, false, Color.white, false, false)
                 : new RendererVisualState(path, renderer.enabled && renderer.gameObject.activeInHierarchy,

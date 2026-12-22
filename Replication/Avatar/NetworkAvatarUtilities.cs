@@ -5,6 +5,8 @@ internal static class NetworkAvatarUtilities
 {
     private static Material fallbackTracerMaterial;
     internal const float SnapshotInterval = 1f / 50f;
+    internal const string DetachedSeasonalHatSlot = "MP Detached Seasonal Hat Slot";
+    internal const string DetachedSeasonalHatPathPrefix = "detached-hat:";
     private static readonly Dictionary<string, Sprite> spriteCache = new();
     private static readonly Dictionary<Sprite, string> spriteIdCache = new();
     private static readonly Dictionary<Texture2D, string> textureSignatureCache = new();

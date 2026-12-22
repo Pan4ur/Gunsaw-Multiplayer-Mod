@@ -102,3 +102,29 @@ internal static class MultiplayerBodyClosestLimbPatch
         NetworkAvatarManager.RecordBodyColliderHit(__instance, __result);
     }
 }
+
+[HarmonyPatch(typeof(SantaHatScript), "FixedUpdate")]
+internal static class LocalSeasonalHatFallPatch
+{
+    private static void Prefix(SantaHatScript __instance, out (Transform Parent, int SiblingIndex) __state)
+    {
+        __state = default;
+        var transform = __instance.transform;
+        var parent = transform.parent;
+        if (!__instance.fallOff || parent == null || !MultiplayerSession.IsConnected) return;
+        var body = PlayerScript.player?.bodyScript;
+        if (body != null && transform.IsChildOf(body.transform))
+            __state = (parent, transform.GetSiblingIndex());
+    }
+
+    private static void Postfix(SantaHatScript __instance, (Transform Parent, int SiblingIndex) __state)
+    {
+        if (__state.Parent == null || __instance.transform.parent != null) return;
+        var slot = new GameObject(NetworkAvatarUtilities.DetachedSeasonalHatSlot, typeof(SpriteRenderer));
+        slot.SetActive(false);
+        slot.transform.SetParent(__state.Parent, false);
+        slot.transform.SetSiblingIndex(__state.SiblingIndex);
+        System.Diagnostics.Debug.Assert(slot.transform.GetSiblingIndex() == __state.SiblingIndex);
+        LocalPlayerReplication.RefreshSeasonalHatVisual();
+    }
+}
