@@ -2548,7 +2548,7 @@ internal sealed class NpcReplication : MonoBehaviour
     private static byte FacialExpressionSprite(FacialExpression expression)
     {
         if (expression == null || expression.head == null) return 0;
-        var sprite = expression.head.sprite;
+        var sprite = GunsawMultiplayer.Sawdium.DynamicAtlasSystem.GetOriginalSprite(expression.head.sprite);
         if (sprite == expression.normalFace) return 1;
         if (sprite == expression.worriedFace) return 2;
         if (sprite == expression.deadFace) return 3;

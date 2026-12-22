@@ -425,14 +425,8 @@ internal static class CustomLevelSpawnSelection
             foreach (var spawn in spawnPoints)
                 if (string.IsNullOrWhiteSpace(spawn.Team)) candidates.Add(spawn);
         if (!TeamSystem.Enabled || !hasTeamSpawn || candidates.Count == 0) candidates = spawnPoints;
-        position = RandomizePosition(candidates[UnityEngine.Random.Range(0, candidates.Count)].Position);
+        position = candidates[UnityEngine.Random.Range(0, candidates.Count)].Position;
         return true;
-    }
-
-    internal static Vector3 RandomizePosition(Vector3 position)
-    {
-        position.x += UnityEngine.Random.Range(-0.5f, 0.5f);
-        return position;
     }
 
     private static void AddSpawnPoint(GameObject spawn)
@@ -1540,15 +1534,20 @@ internal static class MultiplayerVelvetWebPatch
 [HarmonyPatch(typeof(TeleportZone), "Activate")]
 internal static class MultiplayerTeleportZonePatch
 {
-    private static void Prefix(TeleportZone __instance, int idd, out List<NetworkAvatarManager.SuppressedTeleportBody> __state)
+    private static void Prefix(TeleportZone __instance, int idd,
+        out (List<NetworkAvatarManager.SuppressedTeleportBody> Suppressed, BodyScript? Body, Vector3 Position) __state)
     {
         NetworkAvatarManager.ReplicateTeleportZone(__instance, idd);
-        __state = NetworkAvatarManager.SuppressRemoteTeleportEffects(__instance, idd);
+        var body = MultiplayerSession.IsInLobby ? PlayerScript.player?.bodyScript : null;
+        __state = (NetworkAvatarManager.SuppressRemoteTeleportEffects(__instance, idd), body,
+            body == null ? default : body.transform.position);
     }
 
-    private static void Postfix(List<NetworkAvatarManager.SuppressedTeleportBody> __state)
+    private static void Postfix((List<NetworkAvatarManager.SuppressedTeleportBody> Suppressed, BodyScript? Body, Vector3 Position) __state)
     {
-        NetworkAvatarManager.RestoreRemoteTeleportEffects(__state);
+        NetworkAvatarManager.RestoreRemoteTeleportEffects(__state.Suppressed);
+        if (__state.Body != null && __state.Body.transform.position != __state.Position)
+            LocalPlayerReplication.MarkPositionChanged();
     }
 }
 

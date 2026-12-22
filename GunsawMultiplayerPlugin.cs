@@ -1,6 +1,8 @@
 using BepInEx;
+using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using DiscordIPC.Internal;
+using GunsawMultiplayer.Sawdium;
 using HarmonyLib;
 using System.Globalization;
 using System.Net;
@@ -40,6 +42,13 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     private ConfigEntry<bool>? winterDecorations;
     private ConfigEntry<bool>? allowMapGameRules;
     private ConfigEntry<string>? mapChangeTargets;
+    private ConfigEntry<bool> sawdiumEnabled;
+    private ConfigEntry<bool> sawdiumSkyEnabled;
+    private ConfigEntry<bool> sawdiumOriginalTextures;
+    private SawdiumRuntime? sawdium;
+    internal bool SawdiumAvailable => !HeadlessLobbyService.IsHeadlessMode;
+    internal bool SawdiumEnabled => sawdiumEnabled.Value;
+    internal bool SawdiumSkyEnabled => sawdiumSkyEnabled.Value;
     internal bool WinterDecorationsEnabled => winterDecorations?.Value == true;
     internal bool AllowsMapGameRules => allowMapGameRules?.Value == true;
     private readonly List<Func<bool>> lobbySettingSavers = [];
@@ -114,6 +123,9 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         winterDecorations = Config.Bind("Lobby", "WinterDecorations", true, "Show seasonal lobby decorations.");
         allowMapGameRules = Config.Bind("Lobby", "AllowMapGameRules", false, "Allow custom maps to override gameplay rules for the current map.");
         mapChangeTargets = Config.Bind("Lobby", "MapChangeTargets", "", "Local map names, separated by semicolons, that map logic can load.");
+        sawdiumEnabled = Config.Bind("Sawdium", "Enabled", true, "Enable client-side Sawdium optimizations.");
+        sawdiumSkyEnabled = Config.Bind("Sawdium", "OptimizeSky", true, "Enable the optimized sky for weak GPUs.");
+        sawdiumOriginalTextures = Config.Bind("Sawdium", "PreferOriginalSpriteTextures", true, "Keep original sprite textures where no secondary texture is needed.");
         lobbySettingSavers.AddRange(LobbySettingsSchema.BindConfig(Config, () => lobbySettings));
         playerName = savedPlayerName.Value;
         lobbyName = savedLobbyName.Value;
@@ -121,7 +133,10 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
         headlessLobbyService = new HeadlessLobbyService(this);
         GraffitiSystem.Initialize(headlessLobbyService.IsEnabled);
         headlessLobbyService.Initialize();
-        new Harmony(PluginGuid).PatchAll();
+        var harmony = new Harmony(PluginGuid);
+        foreach (var type in AccessTools.GetTypesFromAssembly(typeof(GunsawMultiplayerPlugin).Assembly))
+            if (type.Namespace != typeof(SawdiumRuntime).Namespace)
+                harmony.CreateClassProcessor(type).Patch();
         CustomWeaponsCompatibility.Initialize();
         avatarReplication = gameObject.AddComponent<LocalPlayerReplication>();
         if (!headlessLobbyService.IsEnabled)
@@ -145,6 +160,26 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
     {
         KeepMultiplayerRunningInBackground();
         headlessLobbyService.Start();
+        if (SawdiumAvailable)
+        {
+            sawdium = gameObject.AddComponent<SawdiumRuntime>();
+            sawdium.Initialize(Logger, sawdiumOriginalTextures.Value, SawdiumEnabled, SawdiumSkyEnabled);
+            WarmupFpsPatch.Install(Logger, sawdium.GetWarmupPercent);
+        }
+        else if (!HeadlessLobbyService.IsHeadlessMode)
+            Logger.LogWarning("[Sawdium] The standalone plugin is installed. Remove it to use the integrated Sawdium settings.");
+    }
+
+    internal void SetSawdiumEnabled(bool value)
+    {
+        sawdiumEnabled.Value = value;
+        sawdium?.SetActive(value);
+    }
+
+    internal void SetSawdiumSkyEnabled(bool value)
+    {
+        sawdiumSkyEnabled.Value = value;
+        sawdium?.SetSky(value);
     }
 
     public static void LogInfo(string m)
@@ -1497,6 +1532,7 @@ public sealed class GunsawMultiplayerPlugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        WarmupFpsPatch.Uninstall();
         ShutdownMultiplayer(false);
     }
 

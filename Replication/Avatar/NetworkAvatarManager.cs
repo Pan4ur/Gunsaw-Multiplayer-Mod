@@ -1153,6 +1153,7 @@ weapon != activeShotState.Weapon) return;
     internal static void TeleportOwnedBody(BodyScript body, Vector2 position, bool resetVelocity, bool showEffects)
     {
         AdvancedLogicUnityWorld.SetCharacterPosition(body, position);
+        LocalPlayerReplication.MarkPositionChanged();
         if (resetVelocity)
             ChatCommandSystem.ResetTeleportVelocity(body);
      
@@ -1231,7 +1232,7 @@ weapon != activeShotState.Weapon) return;
             ? (PlayerScript.player == null ? null : PlayerScript.player.bodyScript)
             : NetworkAvatarManager.RemoteBodyForPeer(request.TargetPeerId);
         if (target == null || !target.isAlive) return;
-        var position = CustomLevelSpawnSelection.RandomizePosition(target.transform.position);
+        var position = target.transform.position;
         if (!NetworkAvatarUtilities.IsFinite(position.x) || !NetworkAvatarUtilities.IsFinite(position.y)) return;
         Send(new PlayerTeleportPacket(position.x, position.y, true), requesterId);
     }

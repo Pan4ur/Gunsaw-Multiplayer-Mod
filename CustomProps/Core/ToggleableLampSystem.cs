@@ -6,6 +6,8 @@ internal static class ToggleableLampSystem
     private const string LampPath = "Building/Lamp";
     private static readonly List<LampLevelData> pending = new List<LampLevelData>();
     private static int runtimeLookupEpoch;
+    private static bool indexedLookups;
+    private static Dictionary<int, List<ToggleableLampRuntime>>? runtimesById;
 
     internal static void PrepareRuntime(string json)
     {
@@ -132,14 +134,43 @@ internal static class ToggleableLampSystem
     internal static void InvalidateRuntimeLookups()
     {
         unchecked { runtimeLookupEpoch++; }
+        runtimesById = null;
+    }
+
+    internal static void SetIndexedLookups(bool enabled)
+    {
+        indexedLookups = enabled;
+        runtimesById = null;
     }
 
     internal static void RuntimesForId(int id, List<ToggleableLampRuntime> lamps)
     {
         lamps.Clear();
+        if (indexedLookups)
+        {
+            runtimesById ??= BuildRuntimeIndex();
+            if (runtimesById.TryGetValue(id, out var matches))
+                foreach (var runtime in matches)
+                    if (runtime != null && runtime.gameObject.activeInHierarchy)
+                        lamps.Add(runtime);
+            return;
+        }
         foreach (var r in UnityEngine.Object.FindObjectsOfType<ToggleableLampRuntime>())
             if (r != null && r.ActivationId == id)
                 lamps.Add(r);
+    }
+
+    private static Dictionary<int, List<ToggleableLampRuntime>> BuildRuntimeIndex()
+    {
+        var index = new Dictionary<int, List<ToggleableLampRuntime>>();
+        foreach (var runtime in UnityEngine.Object.FindObjectsOfType<ToggleableLampRuntime>(true))
+        {
+            if (runtime == null) continue;
+            if (!index.TryGetValue(runtime.ActivationId, out var group))
+                index.Add(runtime.ActivationId, group = new List<ToggleableLampRuntime>());
+            group.Add(runtime);
+        }
+        return index;
     }
 
     private sealed class LampLevelData

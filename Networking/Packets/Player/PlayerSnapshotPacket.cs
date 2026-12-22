@@ -22,6 +22,7 @@ internal enum PlayerDeathCause : byte
 internal readonly struct PlayerSnapshotPacket : IGamePacket
 {
     internal readonly int Sequence;
+    internal readonly byte PositionRevision;
     internal readonly ulong MechanismId;
     internal readonly float MechanismOffsetX, MechanismOffsetY;
     internal readonly bool InVehicle;
@@ -48,9 +49,10 @@ internal readonly struct PlayerSnapshotPacket : IGamePacket
         PlayerSnapshotPose armsTransform, PlayerSnapshotPose gunTransform,
         PlayerSnapshotPose gunAnimationTransform,
         PlayerSnapshotLimbState[] limbs, PlayerSnapshotTailState[] tailBases, PlayerSnapshotTailState[] tails, float feetOffsetY = float.NaN, PlayerSnapshotPose? disguisePose = null,
-        ulong mechanismId = 0, float mechanismOffsetX = 0f, float mechanismOffsetY = 0f, bool grounded = false)
+        ulong mechanismId = 0, float mechanismOffsetX = 0f, float mechanismOffsetY = 0f, bool grounded = false, byte positionRevision = 0)
     {
         Sequence = sequence;
+        PositionRevision = positionRevision;
         MechanismId = mechanismId;
         MechanismOffsetX = mechanismOffsetX;
         MechanismOffsetY = mechanismOffsetY;
@@ -85,8 +87,7 @@ internal readonly struct PlayerSnapshotPacket : IGamePacket
     {
         writer.WriteInt32(Sequence);
         
-        // removed 2 flags, added 1, so there is now space for 1 more flag
-        var flags = (byte)((InVehicle ? 1 : 0) | (IsVehicleDriver ? 2 : 0) | (!InVehicle && IsRight ? 4 : 0) | (Grounded ? 8 : 0) | (IsActive ? 16 : 0) | (DisguisePose.HasValue ? 32 : 0) | (MechanismId != 0 ? 128 : 0));
+        var flags = (byte)((InVehicle ? 1 : 0) | (IsVehicleDriver ? 2 : 0) | (!InVehicle && IsRight ? 4 : 0) | (Grounded ? 8 : 0) | (IsActive ? 16 : 0) | (DisguisePose.HasValue ? 32 : 0) | (PositionRevision != 0 ? 64 : 0) | (MechanismId != 0 ? 128 : 0));
         writer.WriteByte(flags);
         if (InVehicle) writer.WriteUInt64(VehicleId);
         writer.WriteByte(EntityState);
@@ -114,6 +115,7 @@ internal readonly struct PlayerSnapshotPacket : IGamePacket
             writer.WriteSingle(MechanismOffsetX);
             writer.WriteSingle(MechanismOffsetY);
         }
+        if (PositionRevision != 0) writer.WriteByte(PositionRevision);
     }
 
     private static void WritePose(ref PacketWriter writer, PlayerSnapshotPose value)
@@ -241,7 +243,7 @@ internal readonly struct PlayerSnapshotPacket : IGamePacket
             throw new InvalidDataException("Invalid player mechanism offset.");
         return new PlayerSnapshotPacket(sequence, inVehicle, vehicleId, isVehicleDriver, entityState, isRight,
             isActive, headRotation, body, arms, gun, gunAnimation, limbs, tailBases, tails, feetOffsetY, disguisePose,
-            mechanismId, mechanismOffsetX, mechanismOffsetY, (flags & 8) != 0);
+            mechanismId, mechanismOffsetX, mechanismOffsetY, (flags & 8) != 0, (flags & 64) != 0 ? reader.ReadByte() : (byte)0);
     }
 
     private static PlayerSnapshotPose ReadPose(ref PacketReader reader) => new (reader.ReadSingle(), reader.ReadSingle(), ReadRotation(ref reader));

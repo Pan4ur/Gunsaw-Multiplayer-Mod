@@ -7,13 +7,13 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>GunsawMultiplayer</AssemblyName>
     <DefaultItemExcludes>$(DefaultItemExcludes);Examples/**/bin/**;Examples/**/obj/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Examples\**\*.cs" />
     <EmbeddedResource Include="Assets\killmessages.json" />
-    <EmbeddedResource Include="Assets\headlamp-light" LogicalName="GunsawMultiplayer.Assets.headlamp-light" />
     <EmbeddedResource Include="CustomProps\Assets\npc-spawner.png" />
     <EmbeddedResource Include="CustomProps\Assets\arsenal.png" />
     <EmbeddedResource Include="CustomProps\Assets\pickup-b.png" />
@@ -30,6 +30,11 @@
     <EmbeddedResource Include="Assets\UI\*.png" />
     <EmbeddedResource Include="UI\Headless\*.html;UI\Headless\*.css;UI\Headless\*.js" />
     <EmbeddedResource Include="Assets\emoji.png" />
+    <EmbeddedResource Include="Features/Sawdium/Native/CircleGeometry.x64.dll" LogicalName="Sawdium.CircleGeometry.x64" />
+    <EmbeddedResource Include="Features/Sawdium/Native/SnowShapeGrid.x64.dll" LogicalName="Sawdium.SnowShapeGrid.x64" />
+    <EmbeddedResource Include="Features/Sawdium/Native/CloudCache.x64.dll" LogicalName="Sawdium.Rendering.cloud-cache" />
+    <EmbeddedResource Include="Features/Sawdium/Shaders/cloud-shader.bundle" LogicalName="Sawdium.Rendering.cloud-shader" />
+    <EmbeddedResource Include="Features/Sawdium/Shaders/point-light-shader.bundle" LogicalName="Sawdium.Rendering.point-light-shader" />
     <EmbeddedResource Include="Assets\Sounds\respawn.ogg"
                       LogicalName="GunsawMultiplayer.Assets.Sounds.respawn.ogg" />
     <EmbeddedResource Include="Assets\Sounds\sprayer.ogg"
@@ -59,7 +64,7 @@
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/UnityEngine.AssetBundleModule.dll</HintPath>
       <Private>false</Private>
     </Reference>    
-    <Reference Include="UnityEngine.CoreModule">
+    <Reference Include="UnityEngine.CoreModule" Publicize="true">
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/UnityEngine.CoreModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
@@ -99,11 +104,11 @@
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/UnityEngine.TextRenderingModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="UnityEngine.UI">
+    <Reference Include="UnityEngine.UI" Publicize="true">
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/UnityEngine.UI.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="UnityEngine.UIModule">
+    <Reference Include="UnityEngine.UIModule" Publicize="true">
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/UnityEngine.UIModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
@@ -111,14 +116,16 @@
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/Unity.RenderPipelines.Universal.Runtime.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="Unity.RenderPipelines.Core.Runtime">
+    <Reference Include="Unity.RenderPipelines.Core.Runtime" Publicize="true">
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/Unity.RenderPipelines.Core.Runtime.dll</HintPath>
       <Private>false</Private>
     </Reference>
-    <Reference Include="Unity.TextMeshPro">
+    <Reference Include="Unity.TextMeshPro" Publicize="true">
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/Unity.TextMeshPro.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <Reference Include="Unity.2D.SpriteShape.Runtime" HintPath="$(GameDirectory)/Gunsaw_Data/Managed/Unity.2D.SpriteShape.Runtime.dll" Private="false" />
+    <Reference Include="UnityEngine.SpriteMaskModule" HintPath="$(GameDirectory)/Gunsaw_Data/Managed/UnityEngine.SpriteMaskModule.dll" Private="false" />
     <Reference Include="UnityEngine.TextCoreModule">
       <HintPath>$(GameDirectory)/Gunsaw_Data/Managed/UnityEngine.TextCoreModule.dll</HintPath>
       <Private>false</Private>

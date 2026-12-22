@@ -37,6 +37,9 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     private string resolvedIdentityPrefab = "";
     private string? cachedCharacterPrefabPreference;
     internal float nextSnapshot;
+    internal static byte PositionRevision { get; private set; }
+
+    internal static void MarkPositionChanged() => PositionRevision = unchecked((byte)(PositionRevision + 1));
     internal ushort outgoingGrabPeerId;
     private GrabCommand incomingGrab;
     private float incomingGrabUntil;
@@ -240,7 +243,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
                 (byte)body.CurrentState, body.isRight, isActive, headRotation, coreBody,
                 armsTransform, gunTransformState, gunAnimationTransformState, limbStates, tailBaseStates, tailStates,
                 disguisePose.HasValue ? PropHuntDisguise.FeetOffset(body) : float.NaN, disguisePose,
-                mechanismId, mechanismOffset.x, mechanismOffset.y, grounded);
+                mechanismId, mechanismOffset.x, mechanismOffset.y, grounded, PositionRevision);
             MultiplayerPerformance.AddAvatarSerialize(performanceStarted);
             return snapshot;
         }
@@ -622,7 +625,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
             localSpawnScene = scene.handle;
             localSpawnPosition = body.transform.position;
         }
-        position = CustomLevelSpawnSelection.RandomizePosition(localSpawnPosition);
+        position = localSpawnPosition;
         return true;
     }
 
@@ -969,6 +972,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         if (weaponBack != null) weaponBack.active = true;
         if (changingSpecies) player.levit?.UnGrab();
         player.bodyScript = newBody;
+        MarkPositionChanged();
         player.levit = levitator;
         player.enabled = true;
         localPlayerInstance = player;
@@ -1207,7 +1211,6 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         var candidate = MultiplayerSession.RespawnAtStart
             ? localSpawnPosition
             : (oldBody == null ? localDeathPosition : oldBody.transform.position);
-        candidate = CustomLevelSpawnSelection.RandomizePosition(candidate);
         if (!IsRespawnPositionBlocked(candidate, oldBody)) return candidate;
         if (!MultiplayerSession.RespawnAtStart &&
             TryFindRespawnPositionNearPlayer(oldBody, out candidate)) return candidate;
@@ -1557,7 +1560,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
             MultiplayerSession.Send(pendingSpecialLinesPacket.Value);
     }
 
-    private void FixedUpdate() => ApplyIncomingGrab();
+    protected override void FixedUpdate() => ApplyIncomingGrab();
     
     internal static void RestoreCharacterSelection()
     {

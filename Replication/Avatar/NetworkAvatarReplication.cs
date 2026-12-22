@@ -53,9 +53,14 @@ internal class NetworkAvatarReplication : MonoBehaviour
     private GameObject remoteScarfHold;
     private readonly Dictionary<int, GameObject> remoteFires = new();
     internal readonly Dictionary<Collider2D, bool> remoteColliderTriggers = new();
-    private BodyScript collisionRuleLocalBody;
+    private BodyScript? collisionRuleLocalBody;
+    private readonly List<Collider2D> collisionRuleLocalColliders = new();
     private bool collisionRuleApplied;
     private bool collisionRulePlayerCollisions;
+    private byte localPositionRevision, remotePositionRevision;
+    private bool waitingForPlayerSeparation;
+    private float playerSeparationCheckAt;
+    private const float PlayerSeparationDelay = 0.30f;
     private readonly Dictionary<SpriteRenderer, Sprite> originalDismemberSprites = new();
     private readonly HashSet<int> displayedDismembermentEffects = new();
     private bool dismembermentVisualsInitialized;
@@ -213,6 +218,12 @@ internal class NetworkAvatarReplication : MonoBehaviour
         NetworkAvatarManager.UnregisterReplica(this);
     }
 
+    protected virtual void FixedUpdate()
+    {
+        if (remoteAvatar != null && remoteAvatar.activeInHierarchy)
+            ApplyPlayerCollisionRule(PlayerScript.player?.bodyScript);
+    }
+
     internal void CreateRemote(string identity, BodyScript localBody)
     {
         var split = identity.IndexOf('\n');
@@ -332,6 +343,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
         remoteTailRootSprites.Clear();
         remoteColliderTriggers.Clear();
         collisionRuleLocalBody = null;
+        collisionRuleLocalColliders.Clear();
         collisionRuleApplied = false;
         originalDismemberSprites.Clear();
         displayedDismembermentEffects.Clear();
@@ -416,6 +428,10 @@ internal class NetworkAvatarReplication : MonoBehaviour
 
             var isRight = snapshot.IsRight;
 
+            if (!receivedFirstSnapshot || remotePositionRevision != snapshot.PositionRevision ||
+                (snapshot.IsActive && !remoteAvatar.activeSelf))
+                WaitForPlayerSeparation();
+            remotePositionRevision = snapshot.PositionRevision;
             remoteAvatar.SetActive(snapshot.IsActive);
             var remoteHeadRotation = snapshot.HeadRotation;
             var hadVehicleHeadRotation = hasRemoteVehicleHeadRotation;
@@ -788,6 +804,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
 
     private void SetRemoteVehicleRigPhysics(bool simulated)
     {
+        collisionRuleApplied = false;
         foreach (var body in remoteRigidbodies)
         {
             if (body == null) continue;
@@ -996,10 +1013,9 @@ internal class NetworkAvatarReplication : MonoBehaviour
         if (remoteBody != null && player != null && player.bodyScript != null)
             remoteBody.team = RemoteTeam(player.bodyScript);
 
-        ApplyPlayerCollisionRule(player == null ? null : player.bodyScript);
-
         if (remotePhysicsModeKnown) return;
         remotePhysicsModeKnown = true;
+        collisionRuleApplied = false;
 
         foreach (var body in remoteRigidbodies)
         {
@@ -1847,24 +1863,65 @@ internal class NetworkAvatarReplication : MonoBehaviour
         };
     }
 
-    private void ApplyPlayerCollisionRule(BodyScript localBody)
+    private void WaitForPlayerSeparation()
     {
-        var collisionsEnabled = MultiplayerSession.PlayerCollisions && !PropHuntSystem.IsProp(localBody) && !PropHuntSystem.IsProp(remoteBody);
-        if (localBody == null || (collisionRuleApplied && collisionRuleLocalBody == localBody &&
-            collisionRulePlayerCollisions == collisionsEnabled)) return;
+        waitingForPlayerSeparation = true;
+        playerSeparationCheckAt = Time.unscaledTime + PlayerSeparationDelay;
+    }
 
-        var localColliders = localBody.GetComponentsInChildren<Collider2D>(true);
+    private void ApplyPlayerCollisionRule(BodyScript? localBody)
+    {
+        if (localBody == null || remoteBody == null) return;
+        if (collisionRuleLocalBody != localBody || localPositionRevision != LocalPlayerReplication.PositionRevision)
+        {
+            collisionRuleLocalBody = localBody;
+            localPositionRevision = LocalPlayerReplication.PositionRevision;
+            WaitForPlayerSeparation();
+        }
+
+        var lobbyAllowsCollisions = MultiplayerSession.PlayerCollisions && !PropHuntSystem.IsProp(localBody) && !PropHuntSystem.IsProp(remoteBody);
+        if (collisionRuleApplied && collisionRulePlayerCollisions == lobbyAllowsCollisions &&
+            (!lobbyAllowsCollisions || !waitingForPlayerSeparation)) return;
+
+        localBody.GetComponentsInChildren(true, collisionRuleLocalColliders);
+        if (lobbyAllowsCollisions && waitingForPlayerSeparation && receivedFirstSnapshot &&
+            Time.unscaledTime >= playerSeparationCheckAt && localBody.rb != null && localBody.rb.simulated &&
+            remoteBody.rb != null && remoteBody.rb.simulated)
+        {
+            Physics2D.SyncTransforms();
+            waitingForPlayerSeparation = PlayersOverlap();
+        }
+
+        var collisionsEnabled = lobbyAllowsCollisions && !waitingForPlayerSeparation;
+        if (collisionsEnabled && (PlayerCarrySystem.CarrierOf(remotePeerId) == MultiplayerSession.LocalPeerId ||
+                                  PlayerCarrySystem.CarrierOf(MultiplayerSession.LocalPeerId) == remotePeerId)) return;
+
         foreach (var remoteCollider in remoteColliderTriggers.Keys)
         {
-            if (remoteCollider == null) continue;
-            foreach (var localCollider in localColliders)
-                if (localCollider != null)
+            if (remoteCollider == null || !remoteCollider.isActiveAndEnabled) continue;
+            foreach (var localCollider in collisionRuleLocalColliders)
+                if (localCollider != null && localCollider.isActiveAndEnabled &&
+                    Physics2D.GetIgnoreCollision(remoteCollider, localCollider) == collisionsEnabled)
                     Physics2D.IgnoreCollision(remoteCollider, localCollider, !collisionsEnabled);
         }
 
-        collisionRuleLocalBody = localBody;
         collisionRulePlayerCollisions = collisionsEnabled;
         collisionRuleApplied = true;
+    }
+
+    private bool PlayersOverlap()
+    {
+        foreach (var remoteCollider in remoteColliderTriggers.Keys)
+        {
+            if (remoteCollider == null || !remoteCollider.isActiveAndEnabled || remoteCollider.isTrigger) continue;
+            foreach (var localCollider in collisionRuleLocalColliders)
+            {
+                if (localCollider == null || !localCollider.isActiveAndEnabled || localCollider.isTrigger) continue;
+                var distance = remoteCollider.Distance(localCollider);
+                if (distance.isValid && distance.distance <= 0.02f) return true;
+            }
+        }
+        return false;
     }
 
     private void ApplyVisualState(PlayerSnapshotVisualState state, Transform root)

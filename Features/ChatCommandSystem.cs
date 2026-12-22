@@ -142,6 +142,7 @@ internal sealed class ChatCommandSystem
         }
 
         body.transform.position = position;
+        LocalPlayerReplication.MarkPositionChanged();
         if (body.rb != null)
         {
             body.rb.position = position;
@@ -224,7 +225,8 @@ internal sealed class ChatCommandSystem
             return true;
         }
 
-        local.transform.position = CustomLevelSpawnSelection.RandomizePosition(target.transform.position);
+        local.transform.position = target.transform.position;
+        LocalPlayerReplication.MarkPositionChanged();
         ResetTeleportVelocity(local);
         PlayTeleportEffect(local.transform.position);
         MultiplayerHud.AddSystemMessage("Teleported to " + playerName + ".");
