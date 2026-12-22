@@ -197,7 +197,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         SetInput(regenFactorInput, viewingLobbySettings ? MultiplayerSession.RegenFactor.ToString("0.##") : plugin.lobbySettings.RegenFactor);
         SetToggle(noNpcsToggle, viewingLobbySettings ? MultiplayerSession.NoNpcs : plugin.lobbySettings.NoNpcs);
         SetToggle(blackoutToggle, viewingLobbySettings ? MultiplayerSession.BlackoutEnabled : plugin.lobbySettings.Blackout);
-        SetToggle(turnOffLampsToggle, viewingLobbySettings ? MultiplayerSession.TurnOffLamps : plugin.lobbySettings.TurnOffLamps);
+        SetToggle(turnOffLampsToggle, viewingLobbySettings ? MultiplayerSession.TurnOffLamps || MultiplayerSession.RestrictLightEnabled : plugin.lobbySettings.TurnOffLamps || plugin.lobbySettings.RestrictLight);
         SetInput(headlampRadiusInput, viewingLobbySettings ? MultiplayerSession.HeadlampRadius.ToString("0.##") : plugin.lobbySettings.HeadlampRadius);
         SetInput(headlampAngleInput, viewingLobbySettings ? MultiplayerSession.HeadlampAngle.ToString("0.##") : plugin.lobbySettings.HeadlampAngle);
         SetToggle(restrictLightToggle, viewingLobbySettings ? MultiplayerSession.RestrictLightEnabled : plugin.lobbySettings.RestrictLight);
@@ -312,7 +312,7 @@ internal sealed partial class MultiplayerLobbyUi : MonoBehaviour
         regenFactorInput.interactable = interactable;
         noNpcsToggle.interactable = interactable;
         blackoutToggle.interactable = interactable;
-        turnOffLampsToggle.interactable = interactable && plugin.lobbySettings.Blackout;
+        turnOffLampsToggle.interactable = interactable && plugin.lobbySettings.Blackout && !plugin.lobbySettings.RestrictLight;
         headlampRadiusInput.interactable = interactable && plugin.lobbySettings.Blackout;
         headlampAngleInput.interactable = interactable && plugin.lobbySettings.Blackout;
         restrictLightToggle.interactable = interactable && plugin.lobbySettings.Blackout;

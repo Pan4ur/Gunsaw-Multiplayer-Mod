@@ -337,9 +337,9 @@ internal static class NetworkAvatarUtilities
     private static List<Component> FindCharacterLights(Transform root)
     {
         var lights = new List<Component>();
-        foreach (var component in root.GetComponentsInChildren<Component>(true))
-            if (component != null && component.GetType().FullName == "UnityEngine.Experimental.Rendering.Universal.Light2D")
-                lights.Add(component);
+        foreach (var light in root.GetComponentsInChildren<UnityEngine.Experimental.Rendering.Universal.Light2D>(true))
+            if (light != null && light.GetComponentsInParent<Headlamp>(true).Length == 0)
+                lights.Add(light);
         return lights;
     }
 

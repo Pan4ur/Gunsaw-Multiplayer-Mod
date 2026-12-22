@@ -1,4 +1,3 @@
-using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering.Universal;
 using UnityEngine.U2D;
@@ -7,16 +6,18 @@ internal static class BlackoutRule
 {
     private const float BlackoutGlobalLightIntensity = 0.01f;
     private static readonly Dictionary<Light2D, bool> disabledLights = new();
-    private static readonly Dictionary<Light2D, float> globalLightIntensities = new();
+    private static readonly HashSet<Light2D> pendingLights = [];
+    private static readonly Dictionary<Light2D, (RestrictedHeadlampMesh Mesh, Transform Root)> retainedPointLights = new();
+    private static readonly Dictionary<Light2D, (bool Enabled, float Intensity)> globalLightIntensities = new();
     private static readonly Dictionary<Camera, Color> backgroundColors = new();
     private static readonly Dictionary<SpriteRenderer, Material> originalMaterials = new();
     private static readonly HashSet<SpriteRenderer> lampSprites = [];
-    private static readonly Dictionary<SpriteRenderer, MaterialPropertyBlock> lampSpriteProperties = new();
+    private static readonly HashSet<Transform> levelLampRoots = [];
     private static readonly Dictionary<ParticleSystemRenderer, Material> originalParticleMaterials = new();
     private static readonly Dictionary<Texture, Material> particleLitMaterials = new();
     private static readonly Dictionary<SpriteShapeRenderer, Material[]> originalGroundMaterials = new();
+    private static readonly List<Material> groundLitMaterials = new();
     private static readonly Dictionary<LineRenderer, Material> originalLineMaterials = new();
-    private static readonly Dictionary<Collider2D, bool> chainlinkFenceCache = new();
     private static readonly string[] dismembermentEffectPrefabPaths =
     [
         "Spawnables/BloodSplashBleed",
@@ -31,28 +32,6 @@ internal static class BlackoutRule
     private static Material litMaterial;
     private static Material scarfLitMaterial;
     private static Material unlitMaterial;
-    private static AssetBundle headlampBundle;
-    private static Material headlampMaterial;
-    private static bool triedHeadlampMaterial;
-    private static readonly Vector4[] headlampShaderData = new Vector4[16];
-    private static readonly Vector4[] headlampShaderSettings = new Vector4[16];
-    private static readonly Vector4[] headlampShaderFaces = new Vector4[16];
-    private static readonly Vector4[] headlampShaderAngles = new Vector4[16];
-    private const int HeadlampBlockerLimit = 64;
-    private const int HeadlampBlockerDataWidth = HeadlampBlockerLimit * 2;
-    private static readonly Color[] headlampShaderBlockers = new Color[16 * HeadlampBlockerDataWidth];
-    private static readonly float[] headlampShaderBlockerCounts = new float[16];
-    private static readonly Color32[] headlampShaderGroundBlockers = new Color32[16 * HeadlampBlockerLimit];
-    private static Texture2D headlampShaderBlockerTexture;
-    private static Texture2D headlampShaderGroundBlockerTexture;
-    private const int HeadlampVisibilityResolution = 192;
-    private const int HeadlampVisibilityColumns = 4;
-    private static Material headlampVisibilityMaterial;
-    private static RenderTexture headlampVisibilityTarget;
-    private static RenderTexture headlampVisibilityAtlas;
-    private static Camera[] headlampCameras = new Camera[4];
-    private static readonly Vector3[] headlampFrustumCorners = new Vector3[4];
-    private static readonly List<Bounds> headlampCameraBounds = [];
     private static bool headlampRenderingSubscribed;
     private static int headlampRenderingFrame = -1;
     private static Material levitatorMaterial;
@@ -61,9 +40,7 @@ internal static class BlackoutRule
     private static uint localSequence;
     private static HeadlampState headlampState = new();
     private static readonly HashSet<Headlamp> headlamps = [];
-    private static readonly HashSet<BlackoutShadowCaster> shadowCasters = [];
     private static BodyScript localBodyWithHeadlamp;
-    private static bool restrictLightApplied;
     private static bool turnOffLampsApplied;
     private static AudioClip headlampToggleSound;
 
@@ -74,7 +51,9 @@ internal static class BlackoutRule
     }
 
     internal static bool IsApplied => applied;
-    internal static bool UseHeadlampShader => litMaterial != null && litMaterial == headlampMaterial;
+    internal static bool IsLightEnabledBeforeBlackout(Behaviour light) =>
+        light.enabled || light is Light2D light2D && disabledLights.TryGetValue(light2D, out var previouslyEnabled) && previouslyEnabled;
+
     private static bool ShouldTurnOffLamps => MultiplayerSession.TurnOffLamps || MultiplayerSession.RestrictLightEnabled;
 
     internal static void Tick()
@@ -91,15 +70,17 @@ internal static class BlackoutRule
 
         ProcessHeadlampPackets();
         RegisterRespawnedLocalBody();
-        UpdateRestrictLightShadows();
 
         var sceneHandle = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
         if (!applied || sceneHandle != appliedSceneHandle || turnOffLampsApplied != ShouldTurnOffLamps)
         {
+            if (appliedSceneHandle != sceneHandle)
+                InvalidateScene();
             applied = true;
             appliedSceneHandle = sceneHandle;
             ApplyScene();
         }
+        ProcessPendingLights();
         TickHeadlamps();
     }
 
@@ -133,17 +114,34 @@ internal static class BlackoutRule
             body.headTransform.GetComponentInChildren<Headlamp>(true)?.SetState(state.Enabled, state.Sequence);
     }
 
+    internal static void InvalidateScene()
+    {
+        appliedSceneHandle = int.MinValue;
+        headlampRenderingFrame = -1;
+        levelLampRoots.Clear();
+        RestrictedHeadlampMesh.ClearGeometry();
+    }
+
+    internal static void RegisterLight(Light2D light)
+    {
+        if (applied && light != null)
+            pendingLights.Add(light);
+    }
+
+    private static void ProcessPendingLights()
+    {
+        if (pendingLights.Count == 0)
+            return;
+        var lights = pendingLights.ToArray();
+        pendingLights.Clear();
+        foreach (var light in lights)
+            ConfigureLight(light);
+    }
+
     private static void ApplyScene()
     {
-        if (turnOffLampsApplied != ShouldTurnOffLamps)
-        {
-            RestoreMaterials();
-            litMaterial = null;
-        }
         turnOffLampsApplied = ShouldTurnOffLamps;
 
-        restrictLightApplied = false;
-        UpdateRestrictLightShadows();
         foreach (var body in UnityEngine.Object.FindObjectsOfType<BodyScript>())
         {
             if (body == null || body.headTransform == null)
@@ -161,30 +159,7 @@ internal static class BlackoutRule
         DimLevelLighting();
         lampSprites.Clear();
         foreach (var light in UnityEngine.Object.FindObjectsOfType<Light2D>())
-        {
-            if (light == null || IsLevelGlobalLight(light) || light.GetComponentInParent<Headlamp>() != null ||
-                light.GetComponentInParent<FireScript>() != null)
-                continue;
-
-            var lamp = GetLevelLampRoot(light);
-            if (lamp != null)
-                lampSprites.UnionWith(lamp.GetComponentsInChildren<SpriteRenderer>(true));
-
-            if (!turnOffLampsApplied && lamp != null)
-            {
-                if (disabledLights.TryGetValue(light, out var enabled))
-                {
-                    light.enabled = enabled;
-                    disabledLights.Remove(light);
-                }
-                continue;
-            }
-
-            if (!disabledLights.ContainsKey(light))
-                disabledLights.Add(light, light.enabled);
-
-            light.enabled = false;
-        }
+            ConfigureLight(light);
 
         GetLitMaterial();
         GraffitiSystem.SetBlackoutMaterials(true);
@@ -194,102 +169,89 @@ internal static class BlackoutRule
             ApplyScarfMaterial(scarf);
     }
 
-    private static void UpdateRestrictLightShadows()
+    private static void ConfigureLight(Light2D light)
     {
-        var enabled = MultiplayerSession.RestrictLightEnabled;
-        if (enabled == restrictLightApplied)
+        if (light == null || IsLevelGlobalLight(light) || light.GetComponentInParent<Headlamp>() != null)
             return;
 
-        restrictLightApplied = enabled;
-
-        if (!enabled)
+        var fire = light.GetComponentInParent<FireScript>();
+        var lamp = GetLevelLampRoot(light);
+        if (lamp != null)
         {
-            RemoveRestrictLightShadows();
+            levelLampRoots.Add(lamp.transform);
+            foreach (var renderer in lamp.GetComponentsInChildren<SpriteRenderer>(true))
+            {
+                lampSprites.Add(renderer);
+                if (!turnOffLampsApplied && originalMaterials.TryGetValue(renderer, out var original))
+                {
+                    renderer.sharedMaterial = original;
+                    originalMaterials.Remove(renderer);
+                }
+                else if (turnOffLampsApplied)
+                    ApplyToNewSpriteRenderer(renderer);
+            }
+        }
+
+        if (fire != null || !turnOffLampsApplied && lamp != null)
+        {
+            if (disabledLights.TryGetValue(light, out var enabled))
+            {
+                disabledLights.Remove(light);
+                light.enabled = enabled;
+            }
+            if (light.lightType == Light2D.LightType.Point && !retainedPointLights.ContainsKey(light))
+                retainedPointLights.Add(light, (new RestrictedHeadlampMesh(), (lamp ?? (Component)fire).transform));
             return;
         }
 
-        foreach (var collider in UnityEngine.Object.FindObjectsOfType<Collider2D>())
+        if (retainedPointLights.TryGetValue(light, out var retained))
         {
-            if (collider == null || collider.isTrigger || IsChainlinkFence(collider) ||
-                collider.GetComponentInParent<BodyScript>() != null ||
-                collider.GetComponent<BlackoutShadowCaster>() != null)
-                continue;
-
-            var bounds = collider.bounds;
-            if (bounds.size.x <= 0.001f || bounds.size.y <= 0.001f)
-                continue;
-
-            var shape = GetShadowCasterShape(collider, bounds);
-            var caster = collider.gameObject.AddComponent<ShadowCaster2D>();
-            caster.enabled = false;
-            caster.useRendererSilhouette = false;
-            caster.castsShadows = true;
-            caster.selfShadows = false;
-            caster.m_ShapePath = shape;
-            caster.m_ShapePathHash = collider.GetInstanceID();
-            caster.enabled = true;
-            caster.enabled = false;
-            caster.enabled = true;
-            var marker = collider.gameObject.AddComponent<BlackoutShadowCaster>();
-            shadowCasters.Add(marker);
+            retained.Mesh.Restore(light);
+            retainedPointLights.Remove(light);
         }
+        if (!disabledLights.ContainsKey(light))
+            disabledLights.Add(light, light.enabled);
+        light.enabled = false;
     }
 
-    internal static bool IsChainlinkFence(Collider2D collider)
+    internal static bool IsTransparentScenery(Collider2D collider)
     {
         if (collider == null)
             return false;
 
-        if (chainlinkFenceCache.TryGetValue(collider, out var cached))
-            return cached;
         for (var current = collider == null ? null : collider.transform; current != null; current = current.parent)
-            if (current.name.IndexOf("chainlink", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            var name = current.name;
+            if (name.IndexOf("chainlink", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                MatchesPrefabName(name, "Ladder") || MatchesPrefabName(name, "LadderAlt") ||
+                MatchesPrefabName(name, "OneWayPlatform"))
             {
-                chainlinkFenceCache[collider] = true;
                 return true;
             }
+        }
 
-        chainlinkFenceCache[collider] = false;
         return false;
     }
 
-    private static Vector3[] GetShadowCasterShape(Collider2D collider, Bounds bounds)
+    private static bool MatchesPrefabName(string name, string prefab) =>
+        name.StartsWith(prefab, StringComparison.OrdinalIgnoreCase) &&
+        (name.Length == prefab.Length || name[prefab.Length] == '(' ||
+         name.Length > prefab.Length + 1 && name[prefab.Length] == ' ' && name[prefab.Length + 1] == '(');
+
+    internal static IEnumerable<Transform> GetLevelLampRoots()
     {
-        if (collider is PolygonCollider2D polygon && polygon.pathCount > 0)
-            return Array.ConvertAll(polygon.GetPath(0), point => (Vector3)point);
-
-        if (collider is EdgeCollider2D edge && edge.points.Length > 2)
-            return Array.ConvertAll(edge.points, point => (Vector3)point);
-
-        var transform = collider.transform;
-        return new[]
-        {
-            transform.InverseTransformPoint(new Vector3(bounds.min.x, bounds.min.y, transform.position.z)),
-            transform.InverseTransformPoint(new Vector3(bounds.min.x, bounds.max.y, transform.position.z)),
-            transform.InverseTransformPoint(new Vector3(bounds.max.x, bounds.max.y, transform.position.z)),
-            transform.InverseTransformPoint(new Vector3(bounds.max.x, bounds.min.y, transform.position.z))
-        };
-    }
-
-    private static void RemoveRestrictLightShadows()
-    {
-        foreach (var marker in shadowCasters)
-        {
-            if (marker == null)
-                continue;
-
-            var caster = marker.gameObject.GetComponent<ShadowCaster2D>();
-            if (caster != null)
-                UnityEngine.Object.Destroy(caster);
-
-            UnityEngine.Object.Destroy(marker);
-        }
+        levelLampRoots.RemoveWhere(static root => root == null);
+        return levelLampRoots;
     }
 
     private static void EnsureHeadlamp(BodyScript body)
     {
-        if (body.headTransform.GetComponentInChildren<Headlamp>(true) != null)
+        var existing = body.headTransform.GetComponentInChildren<Headlamp>(true);
+        if (existing != null)
+        {
+            headlamps.Add(existing);
             return;
+        }
 
         var headlamp = new GameObject("MP Blackout Headlamp");
         headlamp.transform.SetParent(body.headTransform, false);
@@ -329,314 +291,32 @@ internal static class BlackoutRule
         headlamps.Add(headlampController);
     }
 
-    private static Material? GetHeadlampMaterial()
-    {
-        if (triedHeadlampMaterial)
-            return headlampMaterial;
-
-        triedHeadlampMaterial = true;
-        
-        var stream = typeof(BlackoutRule).Assembly.GetManifestResourceStream(
-            $"GunsawMultiplayer.Assets.headlamp-light{(Application.platform == RuntimePlatform.OSXPlayer ? "-metal" : "")}");
-        
-        if (stream == null) 
-            return null;
-
-        using (stream)
-        {
-            var bytes = new byte[stream.Length];
-            stream.Read(bytes, 0, bytes.Length);
-            headlampBundle = AssetBundle.LoadFromMemory(bytes);
-        }
-
-        if (headlampBundle == null)
-            return null;
-
-        var materials = headlampBundle.LoadAllAssets<Material>();
-
-        foreach (var material in materials)
-        {
-            if (material.shader == null || material.shader.name != "Gunsaw/HeadlampSprite" || !material.shader.isSupported || material.passCount < 2)
-                continue;
-
-            headlampMaterial = material;
-            break;
-        }
-
-        if (headlampMaterial == null)
-        {
-            GunsawMultiplayerPlugin.LogInfo($"Headlamp shader is unsupported on {SystemInfo.graphicsDeviceType}; using Light2D fallback.");
-            headlampBundle.Unload(true);
-            headlampBundle = null;
-        }
-
-        return headlampMaterial;
-    }
-
-    private static void UpdateHeadlampShader()
-    {
-        if (headlampMaterial == null)
-            return;
-
-        UpdateHeadlampCameraBounds();
-        var count = 0;
-
-        foreach (var lamp in headlamps)
-        {
-            if (lamp == null || !lamp.WriteShaderData(headlampShaderData, headlampShaderSettings, headlampShaderFaces,
-                    headlampShaderBlockers, headlampShaderBlockerCounts, headlampShaderGroundBlockers, count))
-                continue;
-
-            var coneVisible = HeadlampConeMayBeVisible(headlampShaderData[count], headlampShaderSettings[count]);
-            if (!coneVisible && !HeadlampFaceMayBeVisible(headlampShaderFaces[count]))
-                continue;
-                
-            if (!coneVisible)
-            {
-                headlampShaderSettings[count].x = 0f;
-                headlampShaderBlockerCounts[count] = 0f;
-            }
-            
-            var innerAngle = headlampShaderSettings[count].z * 0.5f * Mathf.Deg2Rad;
-            var outerAngle = headlampShaderSettings[count].w * 0.5f * Mathf.Deg2Rad;
-            headlampShaderAngles[count] = new Vector4(Mathf.Cos(innerAngle), Mathf.Cos(outerAngle), Mathf.Sin(outerAngle), 0f);
-            count++;
-            if (count == 16)
-                break;
-        }
-
-        Shader.SetGlobalInt("_HeadlampCount", count);
-        Shader.SetGlobalVectorArray("_HeadlampData", headlampShaderData);
-        Shader.SetGlobalVectorArray("_HeadlampSettings", headlampShaderSettings);
-        Shader.SetGlobalVectorArray("_HeadlampFaces", headlampShaderFaces);
-        Shader.SetGlobalVectorArray("_HeadlampAngles", headlampShaderAngles);
-
-        if (headlampShaderBlockerTexture == null)
-            headlampShaderBlockerTexture =
-                new Texture2D(HeadlampBlockerDataWidth, 16, TextureFormat.RGBAFloat, false, true)
-                    { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-
-        headlampShaderBlockerTexture.SetPixels(headlampShaderBlockers);
-        headlampShaderBlockerTexture.Apply(false, false);
-        if (headlampShaderGroundBlockerTexture == null)
-            headlampShaderGroundBlockerTexture = new Texture2D(HeadlampBlockerLimit, 16, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-
-        headlampShaderGroundBlockerTexture.SetPixels32(headlampShaderGroundBlockers);
-        headlampShaderGroundBlockerTexture.Apply(false, false);
-        Shader.SetGlobalFloatArray("_HeadlampBlockerCounts", headlampShaderBlockerCounts);
-        Shader.SetGlobalTexture("_HeadlampGroundBlockers", headlampShaderGroundBlockerTexture);
-        Shader.SetGlobalTexture("_HeadlampBlockers", headlampShaderBlockerTexture);
-        UpdateHeadlampVisibility(count);
-    }
-
-    private static void UpdateHeadlampCameraBounds()
-    {
-        headlampCameraBounds.Clear();
-        var cameraCount = Camera.allCamerasCount;
-        if (headlampCameras.Length < cameraCount)
-            Array.Resize(ref headlampCameras, cameraCount);
-            
-        cameraCount = Camera.GetAllCameras(headlampCameras);
-        for (var index = 0; index < cameraCount; index++)
-        {
-            var camera = headlampCameras[index];
-            if (camera == null || !camera.isActiveAndEnabled || camera.cullingMask == 0)
-                continue;
-                
-            var bounds = new Bounds(camera.transform.position, Vector3.zero);
-            for (var clip = 0; clip < 2; clip++)
-            {
-                camera.CalculateFrustumCorners(new Rect(0f, 0f, 1f, 1f), clip == 0 ? camera.nearClipPlane : camera.farClipPlane, Camera.MonoOrStereoscopicEye.Mono, headlampFrustumCorners);
-                for (var corner = 0; corner < headlampFrustumCorners.Length; corner++)
-                    bounds.Encapsulate(camera.transform.TransformPoint(headlampFrustumCorners[corner]));
-            }
-            headlampCameraBounds.Add(bounds);
-        }
-    }
-
-    private static bool HeadlampConeMayBeVisible(Vector4 data, Vector4 settings)
-    {
-        if (headlampCameraBounds.Count == 0)
-            return true;
-            
-        var direction = new Vector2(data.z, data.w).normalized;
-        var sideways = new Vector2(-direction.y, direction.x);
-        var forwardExtent = settings.y * 0.5f;
-        var sideExtent = settings.y * Mathf.Sin(settings.w * 0.5f * Mathf.Deg2Rad);
-        var center = new Vector2(data.x, data.y) + direction * forwardExtent;
-        var extentX = Mathf.Abs(direction.x) * forwardExtent + Mathf.Abs(sideways.x) * sideExtent;
-        var extentY = Mathf.Abs(direction.y) * forwardExtent + Mathf.Abs(sideways.y) * sideExtent;
-       
-        foreach (var bounds in headlampCameraBounds)
-        {
-            var delta = (Vector2)bounds.center - center;
-            var viewExtent = (Vector2)bounds.extents + Vector2.one * 0.05f;
-            
-            if (Mathf.Abs(delta.x) > viewExtent.x + extentX || Mathf.Abs(delta.y) > viewExtent.y + extentY)
-                continue;
-                
-            if (Mathf.Abs(Vector2.Dot(delta, direction)) > forwardExtent + viewExtent.x * Mathf.Abs(direction.x) + viewExtent.y * Mathf.Abs(direction.y))
-                continue;
-                
-            if (Mathf.Abs(Vector2.Dot(delta, sideways)) > sideExtent + viewExtent.x * Mathf.Abs(sideways.x) + viewExtent.y * Mathf.Abs(sideways.y))
-                continue;
-                
-            return true;
-        }
-        return false;
-    }
-
-    private static bool HeadlampFaceMayBeVisible(Vector4 face)
-    {
-        if (face.z <= 0f || face.w <= 0f)
-            return false;
-            
-        if (headlampCameraBounds.Count == 0)
-            return true;
-            
-        var position = new Vector2(face.x, face.y);
-        
-        foreach (var bounds in headlampCameraBounds)
-        {
-            var min = (Vector2)bounds.min - Vector2.one * 0.05f;
-            var max = (Vector2)bounds.max + Vector2.one * 0.05f;
-            var closest = new Vector2(Mathf.Clamp(position.x, min.x, max.x), Mathf.Clamp(position.y, min.y, max.y));
-           
-            if ((closest - position).sqrMagnitude <= face.w * face.w)
-                return true;
-        }
-        
-        return false;
-    }
-
-    private static void PrepareHeadlampRendering(Camera camera)
-    {
-        if (headlampRenderingFrame == Time.frameCount || !CanApplyBlackout() || !UseHeadlampShader)
-            return;
-            
-        headlampRenderingFrame = Time.frameCount;
-        UpdateHeadlampShader();
-    }
-
     private static void PrepareHeadlampSrpRendering(UnityEngine.Rendering.ScriptableRenderContext context, Camera camera)
     {
-        PrepareHeadlampRendering(camera);
-    }
-
-    private static void UpdateHeadlampVisibility(int count)
-    {
-        Shader.SetGlobalFloat("_HeadlampVisibilityReady", 0f);
-        if (headlampMaterial.passCount < 2)
+        if (!CanApplyBlackout())
             return;
 
-        var hasBlockers = false;
-        for (var lamp = 0; lamp < count; lamp++)
-            hasBlockers |= headlampShaderBlockerCounts[lamp] > 0f;
-            
-        if (!hasBlockers)
-            return;
-
-        if (headlampVisibilityMaterial == null)
-            headlampVisibilityMaterial = new Material(headlampMaterial);
-            
-        if (headlampVisibilityTarget == null)
-            headlampVisibilityTarget = new RenderTexture(HeadlampVisibilityResolution, HeadlampVisibilityResolution,0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
-            {
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp,
-                useMipMap = false,
-                autoGenerateMips = false
-            };
-            
-        if (headlampVisibilityAtlas == null)
-            headlampVisibilityAtlas = new RenderTexture(HeadlampVisibilityResolution * HeadlampVisibilityColumns, HeadlampVisibilityResolution * HeadlampVisibilityColumns, 0,RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
-            {
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp,
-                useMipMap = false,
-                autoGenerateMips = false
-            };
-            
-        if (!headlampVisibilityTarget.IsCreated())
-            headlampVisibilityTarget.Create();
-            
-        if (!headlampVisibilityAtlas.IsCreated())
-            headlampVisibilityAtlas.Create();
-
-        var previousTarget = RenderTexture.active;
-        try
+        ProcessPendingLights();
+        if (headlampRenderingFrame != Time.frameCount)
         {
-            for (var lamp = 0; lamp < count; lamp++)
-            {
-                if (headlampShaderBlockerCounts[lamp] <= 0f)
-                    continue;
-                    
-                headlampVisibilityMaterial.SetInt("_HeadlampMaskIndex", lamp);
-                Graphics.Blit(null, headlampVisibilityTarget, headlampVisibilityMaterial, 1);
-                Graphics.CopyTexture(headlampVisibilityTarget, 0, 0, 0, 0,
-                    HeadlampVisibilityResolution, HeadlampVisibilityResolution,
-                    headlampVisibilityAtlas, 0, 0,
-                    lamp % HeadlampVisibilityColumns * HeadlampVisibilityResolution,
-                    lamp / HeadlampVisibilityColumns * HeadlampVisibilityResolution);
-            }
-        }
-        finally
-        {
-            RenderTexture.active = previousTarget;
+            headlampRenderingFrame = Time.frameCount;
+            if (MultiplayerSession.RestrictLightEnabled)
+                RestrictedHeadlampMesh.BeginFrame();
+            else
+                RestrictedHeadlampMesh.ClearGeometry();
         }
 
-        Shader.SetGlobalTexture("_HeadlampVisibilityAtlas", headlampVisibilityAtlas);
-        Shader.SetGlobalVector("_HeadlampVisibilityLayout", new Vector4(1f / HeadlampVisibilityColumns, 0.5f / HeadlampVisibilityResolution, HeadlampVisibilityColumns, 0f));
-        Shader.SetGlobalFloat("_HeadlampVisibilityReady", 1f);
-    }
-
-    private static void ReleaseHeadlampVisibility()
-    {
-        Shader.SetGlobalFloat("_HeadlampVisibilityReady", 0f);
-        Shader.SetGlobalTexture("_HeadlampVisibilityAtlas", null);
-        if (headlampVisibilityTarget != null)
-        {
-            headlampVisibilityTarget.Release();
-            UnityEngine.Object.Destroy(headlampVisibilityTarget);
-            headlampVisibilityTarget = null;
-        }
-        if (headlampVisibilityAtlas != null)
-        {
-            headlampVisibilityAtlas.Release();
-            UnityEngine.Object.Destroy(headlampVisibilityAtlas);
-            headlampVisibilityAtlas = null;
-        }
-        if (headlampVisibilityMaterial != null)
-        {
-            UnityEngine.Object.Destroy(headlampVisibilityMaterial);
-            headlampVisibilityMaterial = null;
-        }
+        foreach (var lamp in headlamps)
+            if (lamp != null && lamp.gameObject.activeInHierarchy)
+                lamp.PrepareRendering();
+        foreach (var pair in retainedPointLights)
+            pair.Value.Mesh.Register(pair.Key, MultiplayerSession.RestrictLightEnabled, pair.Value.Root);
     }
 
     internal static Material GetLitMaterial()
     {
         if (litMaterial != null)
             return litMaterial;
-
-        var customMaterial = ShouldTurnOffLamps ? GetHeadlampMaterial() : null;
-
-        if (customMaterial != null)
-        {
-            litMaterial = customMaterial;
-            return litMaterial;
-        }
-
-        foreach (var renderer in UnityEngine.Object.FindObjectsOfType<SpriteRenderer>())
-        {
-            if (renderer == null || renderer.sharedMaterial == null || renderer.sharedMaterial.shader == null)
-                continue;
-
-            if (!renderer.sharedMaterial.shader.name.Contains("Sprite-Lit"))
-                continue;
-
-            litMaterial = renderer.sharedMaterial;
-            return litMaterial;
-        }
 
         var shader = Shader.Find("Universal Render Pipeline/2D/Sprite-Lit-Default");
         if (shader != null)
@@ -664,13 +344,18 @@ internal static class BlackoutRule
 
             if (original.Length == 0)
             {
-                renderer.sharedMaterial = new Material(material);
+                var replacement = new Material(material);
+                groundLitMaterials.Add(replacement);
+                renderer.sharedMaterial = replacement;
                 continue;
             }
 
             var replacements = new Material[original.Length];
             for (var index = 0; index < replacements.Length; index++)
+            {
                 replacements[index] = new Material(material);
+                groundLitMaterials.Add(replacements[index]);
+            }
             renderer.sharedMaterials = replacements;
         }
 
@@ -762,7 +447,7 @@ internal static class BlackoutRule
             if (light == null)
                 continue;
             if (!globalLightIntensities.ContainsKey(light))
-                globalLightIntensities.Add(light, light.intensity);
+                globalLightIntensities.Add(light, (light.enabled, light.intensity));
             light.enabled = true;
             light.intensity = BlackoutGlobalLightIntensity;
         }
@@ -800,7 +485,7 @@ internal static class BlackoutRule
 
     private static void ApplyToNewSpriteRenderer(SpriteRenderer renderer)
     {
-        if (!applied || renderer == null || litMaterial == null || renderer.GetComponent<GraffitiMaterialMarker>() != null ||
+        if (!applied || renderer == null || litMaterial == null || renderer.GetComponent<GraffitiMaterialMarker>() != null || renderer.GetComponentInParent<AlwaysBrightVisualMarker>() != null ||
             renderer.name.StartsWith("HotPlate", StringComparison.OrdinalIgnoreCase) || originalMaterials.ContainsKey(renderer))
             return;
 
@@ -809,14 +494,10 @@ internal static class BlackoutRule
             if (!turnOffLampsApplied)
                 return;
 
-            var properties = new MaterialPropertyBlock();
-            renderer.GetPropertyBlock(properties);
-            lampSpriteProperties.Add(renderer, properties);
         }
 
         originalMaterials.Add(renderer, renderer.sharedMaterial);
         renderer.sharedMaterial = litMaterial;
-        BindSpriteTexture(renderer);
     }
 
     internal static void MakeAlwaysBright(GameObject gameObject)
@@ -992,16 +673,6 @@ internal static class BlackoutRule
         return unlitMaterial;
     }
 
-    private static void BindSpriteTexture(SpriteRenderer renderer)
-    {
-        if (renderer == null || renderer.sprite == null || renderer.sprite.texture == null)
-            return;
-        var block = new MaterialPropertyBlock();
-        renderer.GetPropertyBlock(block);
-        block.SetTexture("_MainTex", renderer.sprite.texture);
-        renderer.SetPropertyBlock(block);
-    }
-
     internal static bool IsVisibleInHeadlamp(BodyScript body) =>
         IsPositionIlluminated(body == null ? Vector2.zero : body.transform.position);
 
@@ -1090,7 +761,8 @@ internal static class BlackoutRule
     private static void RegisterRespawnedLocalBody()
     {
         var body = PlayerScript.player == null ? null : PlayerScript.player.bodyScript;
-        if (body == null || body == localBodyWithHeadlamp)
+        if (body == null || body.headTransform == null || body == localBodyWithHeadlamp &&
+            body.headTransform.GetComponentInChildren<Headlamp>(true) != null)
             return;
         RegisterBody(body);
         if (body.headTransform != null && body.headTransform.GetComponentInChildren<Headlamp>(true) != null)
@@ -1100,13 +772,17 @@ internal static class BlackoutRule
     private static void TickHeadlamps()
     {
         headlamps.RemoveWhere(lamp => lamp == null);
+        foreach (var light in retainedPointLights.Keys.Where(light => light == null).ToArray())
+        {
+            retainedPointLights[light].Mesh.Restore(light);
+            retainedPointLights.Remove(light);
+        }
 
         foreach (var lamp in headlamps)
             lamp.Tick();
 
         if (!headlampRenderingSubscribed)
         {
-            Camera.onPreCull += PrepareHeadlampRendering;
             UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += PrepareHeadlampSrpRendering;
             headlampRenderingSubscribed = true;
         }
@@ -1145,11 +821,18 @@ internal static class BlackoutRule
                 pair.Key.enabled = pair.Value;
 
         disabledLights.Clear();
+        foreach (var pair in retainedPointLights)
+            pair.Value.Mesh.Restore(pair.Key);
+        retainedPointLights.Clear();
 
         foreach (var pair in globalLightIntensities)
             if (pair.Key != null)
-                pair.Key.intensity = pair.Value;
+            {
+                pair.Key.intensity = pair.Value.Intensity;
+                pair.Key.enabled = pair.Value.Enabled;
+            }
         globalLightIntensities.Clear();
+        pendingLights.Clear();
 
         foreach (var pair in backgroundColors)
             if (pair.Key != null)
@@ -1158,28 +841,26 @@ internal static class BlackoutRule
 
         appliedSceneHandle = int.MinValue;
         Volatile.Read(ref headlampState).States.Clear();
+        foreach (var lamp in headlamps)
+            if (lamp != null)
+            {
+                lamp.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(lamp.gameObject);
+            }
         headlamps.Clear();
         if (headlampRenderingSubscribed)
         {
-            Camera.onPreCull -= PrepareHeadlampRendering;
             UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= PrepareHeadlampSrpRendering;
             headlampRenderingSubscribed = false;
         }
         headlampRenderingFrame = -1;
-        headlampCameraBounds.Clear();
-        ReleaseHeadlampVisibility();
-        restrictLightApplied = false;
+        RestrictedHeadlampMesh.ClearGeometry();
         localBodyWithHeadlamp = null;
         RestoreMaterials();
         lampSprites.Clear();
+        levelLampRoots.Clear();
         GraffitiSystem.SetBlackoutMaterials(false);
-        chainlinkFenceCache.Clear();
 
-        foreach (var lamp in UnityEngine.Object.FindObjectsOfType<Headlamp>())
-            if (lamp != null)
-                UnityEngine.Object.Destroy(lamp.gameObject);
-
-        RemoveRestrictLightShadows();
 
         foreach (var fireLight in UnityEngine.Object.FindObjectsOfType<BlackoutFireLight>())
             if (fireLight != null)
@@ -1192,10 +873,6 @@ internal static class BlackoutRule
             if (pair.Key != null)
                 pair.Key.sharedMaterial = pair.Value;
         originalMaterials.Clear();
-        foreach (var pair in lampSpriteProperties)
-            if (pair.Key != null)
-                pair.Key.SetPropertyBlock(pair.Value);
-        lampSpriteProperties.Clear();
 
         foreach (var pair in originalParticleMaterials)
             if (pair.Key != null)
@@ -1211,6 +888,10 @@ internal static class BlackoutRule
             if (pair.Key != null)
                 pair.Key.sharedMaterials = pair.Value;
         originalGroundMaterials.Clear();
+        foreach (var material in groundLitMaterials)
+            if (material != null)
+                UnityEngine.Object.Destroy(material);
+        groundLitMaterials.Clear();
 
         foreach (var pair in originalLineMaterials)
             if (pair.Key != null)
@@ -1230,17 +911,8 @@ internal sealed class Headlamp : MonoBehaviour
     private float fromMain;
     private float fromFace;
     private uint sequence;
-    private const int RestrictedBlockerLimit = 64;
-    private const int RestrictedBlockerDataWidth = RestrictedBlockerLimit * 2;
-    private readonly Collider2D[] blockingColliders = new Collider2D[64];
-    private readonly Vector4[] blockerFirstPoints = new Vector4[RestrictedBlockerLimit];
-    private readonly Vector4[] blockerSecondPoints = new Vector4[RestrictedBlockerLimit];
-    private readonly float[] blockerDistances = new float[RestrictedBlockerLimit];
-    private readonly bool[] blockerGround = new bool[RestrictedBlockerLimit];
-    private int blockerCount;
-
-    private static readonly Dictionary<Collider2D, SpriteRenderer> colliderVisuals =
-        new Dictionary<Collider2D, SpriteRenderer>();
+    private readonly RestrictedHeadlampMesh mainMesh = new();
+    private readonly RestrictedHeadlampMesh faceMesh = new();
 
     internal bool Enabled { get; private set; } = true;
 
@@ -1266,317 +938,45 @@ internal sealed class Headlamp : MonoBehaviour
         var elapsed = Time.unscaledTime - transitionStarted;
         var target = Enabled ? TurnOnAnimation(elapsed) : Mathf.Lerp(fromMain, 0f, Mathf.Clamp01(elapsed / 0.05f));
         var faceTarget = Enabled ? target * 0.11666667f : Mathf.Lerp(fromFace, 0f, Mathf.Clamp01(elapsed / 0.05f));
-        var useShader = BlackoutRule.UseHeadlampShader;
-
         if (mainLight != null)
         {
-            mainLight.enabled = !useShader;
+            mainLight.enabled = target > 0.001f;
             mainLight.intensity = target;
-            UpdateRestrictedShape();
+            mainLight.pointLightInnerAngle = MultiplayerSession.HeadlampAngle * (38f / 64f);
+            mainLight.pointLightOuterAngle = MultiplayerSession.HeadlampAngle;
+            mainLight.pointLightOuterRadius = MultiplayerSession.HeadlampRadius;
         }
 
         if (faceLight != null)
         {
-            faceLight.enabled = !useShader;
+            faceLight.enabled = faceTarget > 0.001f;
             faceLight.intensity = faceTarget;
         }
     }
 
-    private void UpdateRestrictedShape()
+    internal void PrepareRendering()
     {
-        if (mainLight == null)
-            return;
-        mainLight.shadowsEnabled = MultiplayerSession.RestrictLightEnabled;
-        mainLight.shadowIntensity = MultiplayerSession.RestrictLightEnabled ? 1f : 0f;
-        mainLight.lightType = Light2D.LightType.Point;
-        mainLight.pointLightInnerAngle = MultiplayerSession.HeadlampAngle * (38f / 64f);
-        mainLight.pointLightOuterAngle = MultiplayerSession.HeadlampAngle;
-        mainLight.pointLightOuterRadius = MultiplayerSession.HeadlampRadius;
-        blockerCount = 0;
-        if (!MultiplayerSession.RestrictLightEnabled)
-            return;
-        var origin = (Vector2)mainLight.transform.position;
-        var count = Physics2D.OverlapCircleNonAlloc(origin, mainLight.pointLightOuterRadius, blockingColliders);
-        for (var index = 0; index < Mathf.Min(count, blockingColliders.Length); index++)
-        {
-            var collider = blockingColliders[index];
-            if (collider == null || !collider.enabled || collider.isTrigger ||
-                BlackoutRule.IsChainlinkFence(collider) ||
-                collider.name.IndexOf("Lamp", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                collider.GetComponentInParent<BodyScript>() != null)
-                continue;
-            var ground = IsGroundCollider(collider);
-            if (!ground && collider.GetComponentInParent<Renderer>() == null &&
-                collider.GetComponentInChildren<Renderer>(true) == null)
-                continue;
-            var bounds = collider.bounds;
-            if (!CanIlluminate(bounds) || (!ground && bounds.Contains(origin)))
-                continue;
-            if (ground)
-            {
-                if (AddGroundSegments(collider, origin))
-                    continue;
-            }
-
-            GetColliderPoints(collider, bounds, out var firstPoints, out var secondPoints);
-            AddBlocker(firstPoints, secondPoints, ((Vector2)bounds.ClosestPoint(origin) - origin).sqrMagnitude, false);
-        }
+        mainMesh.Register(mainLight, MultiplayerSession.RestrictLightEnabled);
+        faceMesh.Register(faceLight, MultiplayerSession.RestrictLightEnabled);
     }
 
-    private static bool IsGroundCollider(Collider2D collider) =>
-        collider.gameObject.layer == LayerMask.NameToLayer("Ground") ||
-        collider.name.StartsWith("GroundShape", StringComparison.OrdinalIgnoreCase);
-
-    private bool AddGroundSegments(Collider2D collider, Vector2 origin)
+    private void OnDestroy()
     {
-        var added = false;
-        if (collider is PolygonCollider2D polygon)
-        {
-            for (var path = 0; path < 1; path++)
-            {
-                var points = polygon.GetPath(path);
-                for (var point = 0; point < points.Length; point++)
-                {
-                    AddGroundSegment(polygon.transform.TransformPoint(points[point]),
-                        polygon.transform.TransformPoint(points[(point + 1) % points.Length]), origin);
-                    added = true;
-                }
-            }
-        }
-        else if (collider is EdgeCollider2D edge)
-        {
-            var points = edge.points;
-            for (var point = 0; point + 1 < points.Length; point++)
-            {
-                AddGroundSegment(edge.transform.TransformPoint(points[point]),
-                    edge.transform.TransformPoint(points[point + 1]), origin);
-                added = true;
-            }
-        }
-
-        return added;
-    }
-
-    private void AddGroundSegment(Vector2 start, Vector2 end, Vector2 origin)
-    {
-        var segment = end - start;
-        var lengthSquared = segment.sqrMagnitude;
-        if (lengthSquared < 0.000001f)
-            return;
-        var first = new Vector4(start.x, start.y, end.x, end.y);
-        var second = new Vector4(end.x, end.y, start.x, start.y);
-        var nearest = start + segment * Mathf.Clamp01(Vector2.Dot(origin - start, segment) / lengthSquared);
-        AddBlocker(first, second, (nearest - origin).sqrMagnitude * 0.25f, true);
-    }
-
-    private void AddBlocker(Vector4 firstPoints, Vector4 secondPoints, float distance, bool ground)
-    {
-        for (var existing = 0; existing < blockerCount; existing++)
-        {
-            var sameDirection =
-                (new Vector2(blockerFirstPoints[existing].x, blockerFirstPoints[existing].y) -
-                 new Vector2(firstPoints.x, firstPoints.y)).sqrMagnitude < 0.000001f &&
-                (new Vector2(blockerFirstPoints[existing].z, blockerFirstPoints[existing].w) -
-                 new Vector2(firstPoints.z, firstPoints.w)).sqrMagnitude < 0.000001f;
-            var reversed =
-                (new Vector2(blockerFirstPoints[existing].x, blockerFirstPoints[existing].y) -
-                 new Vector2(firstPoints.z, firstPoints.w)).sqrMagnitude < 0.000001f &&
-                (new Vector2(blockerFirstPoints[existing].z, blockerFirstPoints[existing].w) -
-                 new Vector2(firstPoints.x, firstPoints.y)).sqrMagnitude < 0.000001f;
-            if (sameDirection || reversed)
-                return;
-        }
-
-        var insert = blockerCount;
-        while (insert > 0 && blockerDistances[insert - 1] > distance)
-            insert--;
-        if (insert >= RestrictedBlockerLimit)
-            return;
-        var last = Mathf.Min(blockerCount, RestrictedBlockerLimit - 1);
-        for (var move = last; move > insert; move--)
-        {
-            blockerDistances[move] = blockerDistances[move - 1];
-            blockerFirstPoints[move] = blockerFirstPoints[move - 1];
-            blockerSecondPoints[move] = blockerSecondPoints[move - 1];
-            blockerGround[move] = blockerGround[move - 1];
-        }
-
-        blockerDistances[insert] = distance;
-        blockerFirstPoints[insert] = firstPoints;
-        blockerSecondPoints[insert] = secondPoints;
-        blockerGround[insert] = ground;
-        blockerCount = Mathf.Min(blockerCount + 1, RestrictedBlockerLimit);
-    }
-
-    private static void GetColliderPoints(Collider2D collider, Bounds bounds, out Vector4 first, out Vector4 second)
-    {
-        var tileVisual = collider.name.IndexOf("Tile", System.StringComparison.OrdinalIgnoreCase) >= 0
-            ? collider.GetComponent<SpriteRenderer>() ?? collider.GetComponentInParent<SpriteRenderer>() ??
-            collider.GetComponentInChildren<SpriteRenderer>(true)
-            : null;
-
-        if (tileVisual != null && tileVisual.sprite != null)
-        {
-            var half = tileVisual.size * 0.5f;
-            var center = (Vector2)tileVisual.sprite.bounds.center;
-            var transform = tileVisual.transform;
-            var bottomLeft = transform.TransformPoint(center + new Vector2(-half.x, -half.y));
-            var topLeft = transform.TransformPoint(center + new Vector2(-half.x, half.y));
-            var topRight = transform.TransformPoint(center + new Vector2(half.x, half.y));
-            var bottomRight = transform.TransformPoint(center + new Vector2(half.x, -half.y));
-            first = new Vector4(bottomLeft.x, bottomLeft.y, topLeft.x, topLeft.y);
-            second = new Vector4(topRight.x, topRight.y, bottomRight.x, bottomRight.y);
-            return;
-        }
-
-        if (collider is BoxCollider2D box)
-        {
-            var mesh = box.CreateMesh(true, true);
-            var vertices = mesh == null ? null : mesh.vertices;
-            if (vertices != null)
-            {
-                var points = new Vector2[4];
-                var count = 0;
-
-                foreach (var vertex in vertices)
-                {
-                    var point = (Vector2)vertex;
-                    var duplicate = false;
-                    for (var index = 0; index < count; index++)
-                        if ((points[index] - point).sqrMagnitude < 0.000001f)
-                            duplicate = true;
-                    if (!duplicate && count < points.Length)
-                        points[count++] = point;
-                }
-
-                if (count == 4)
-                {
-                    var center = (points[0] + points[1] + points[2] + points[3]) * 0.25f;
-                    for (var index = 1; index < count; index++)
-                    {
-                        var point = points[index];
-                        var angle = Mathf.Atan2(point.y - center.y, point.x - center.x);
-                        var previous = index - 1;
-                        while (previous >= 0 &&
-                               Mathf.Atan2(points[previous].y - center.y, points[previous].x - center.x) > angle)
-                        {
-                            points[previous + 1] = points[previous];
-                            previous--;
-                        }
-
-                        points[previous + 1] = point;
-                    }
-
-                    first = new Vector4(points[0].x, points[0].y, points[1].x, points[1].y);
-                    second = new Vector4(points[2].x, points[2].y, points[3].x, points[3].y);
-                    Destroy(mesh);
-                    return;
-                }
-            }
-
-            if (mesh != null)
-                Destroy(mesh);
-        }
-
-        if (!colliderVisuals.TryGetValue(collider, out var visual) || visual == null)
-        {
-            var largestArea = 0f;
-            foreach (var sprite in collider.GetComponentsInParent<SpriteRenderer>(true))
-            {
-                if (sprite == null || sprite.sprite == null)
-                    continue;
-                var area = sprite.bounds.size.sqrMagnitude;
-                if (area <= largestArea)
-                    continue;
-                largestArea = area;
-                visual = sprite;
-            }
-
-            foreach (var sprite in collider.GetComponentsInChildren<SpriteRenderer>(true))
-            {
-                if (sprite == null || sprite.sprite == null)
-                    continue;
-                var area = sprite.bounds.size.sqrMagnitude;
-                if (area <= largestArea)
-                    continue;
-                largestArea = area;
-                visual = sprite;
-            }
-
-            if (visual != null)
-                colliderVisuals[collider] = visual;
-        }
-
-        if (visual != null && visual.sprite != null)
-        {
-            var localBounds = visual.sprite.bounds;
-            var transform = visual.transform;
-            var bottomLeft = transform.TransformPoint(new Vector2(localBounds.min.x, localBounds.min.y));
-            var topLeft = transform.TransformPoint(new Vector2(localBounds.min.x, localBounds.max.y));
-            var topRight = transform.TransformPoint(new Vector2(localBounds.max.x, localBounds.max.y));
-            var bottomRight = transform.TransformPoint(new Vector2(localBounds.max.x, localBounds.min.y));
-            first = new Vector4(bottomLeft.x, bottomLeft.y, topLeft.x, topLeft.y);
-            second = new Vector4(topRight.x, topRight.y, bottomRight.x, bottomRight.y);
-            return;
-        }
-
-        first = new Vector4(bounds.min.x, bounds.min.y, bounds.min.x, bounds.max.y);
-        second = new Vector4(bounds.max.x, bounds.max.y, bounds.max.x, bounds.min.y);
-    }
-
-    internal bool WriteShaderData(Vector4[] data, Vector4[] settings, Vector4[] faces, Color[] blockers,
-        float[] blockerCounts, Color32[] groundBlockers, int index)
-    {
-        if (!Enabled || mainLight == null || mainLight.intensity <= 0.01f)
-            return false;
-        var direction = (Vector2)mainLight.transform.up;
-        var position = (Vector2)mainLight.transform.position;
-        data[index] = new Vector4(position.x, position.y, direction.x, direction.y);
-        settings[index] = new Vector4(mainLight.intensity * 0.5f, mainLight.pointLightOuterRadius,
-            mainLight.pointLightInnerAngle, mainLight.pointLightOuterAngle);
-        var facePosition = faceLight == null ? position : (Vector2)faceLight.transform.position;
-        faces[index] = new Vector4(facePosition.x, facePosition.y, faceLight == null ? 0f : faceLight.intensity * 0.5f,
-            faceLight == null ? 0f : faceLight.pointLightOuterRadius);
-        blockerCounts[index] = blockerCount;
-        for (var blocker = 0; blocker < RestrictedBlockerLimit; blocker++)
-        {
-            var first = blocker < blockerCount ? blockerFirstPoints[blocker] : Vector4.zero;
-            var second = blocker < blockerCount ? blockerSecondPoints[blocker] : Vector4.zero;
-            blockers[index * RestrictedBlockerDataWidth + blocker * 2] = new Color(first.x, first.y, first.z, first.w);
-            blockers[index * RestrictedBlockerDataWidth + blocker * 2 + 1] =
-                new Color(second.x, second.y, second.z, second.w);
-            groundBlockers[index * RestrictedBlockerLimit + blocker] =
-                new Color32(blocker < blockerCount && blockerGround[blocker] ? (byte)255 : (byte)0, 0, 0, 255);
-        }
-
-        return true;
+        mainMesh.Restore(mainLight);
+        faceMesh.Restore(faceLight);
     }
 
     internal bool Illuminates(Vector2 position)
     {
         if (!Enabled || mainLight == null)
             return false;
-        var offset = position - (Vector2)mainLight.transform.position;
-        if (offset.sqrMagnitude > mainLight.pointLightOuterRadius * mainLight.pointLightOuterRadius || offset.sqrMagnitude < 0.01f)
-            return offset.sqrMagnitude < 0.01f;
-        return Vector2.Angle(mainLight.transform.up, offset) <= mainLight.pointLightOuterAngle * 0.5f;
-    }
-
-    internal bool CanIlluminate(Bounds bounds)
-    {
-        if (!Enabled || mainLight == null || mainLight.intensity <= 0.01f)
-            return false;
         var origin = (Vector2)mainLight.transform.position;
-        var center = (Vector2)bounds.center;
-        var radius = ((Vector2)bounds.extents).magnitude;
-        var offset = center - origin;
-        var distance = offset.magnitude;
-        if (distance - radius > mainLight.pointLightOuterRadius)
+        var offset = position - origin;
+        if (offset.sqrMagnitude > mainLight.pointLightOuterRadius * mainLight.pointLightOuterRadius)
             return false;
-        if (distance <= radius)
-            return true;
-        var padding = Mathf.Asin(Mathf.Min(1f, radius / distance)) * Mathf.Rad2Deg;
-        return Vector2.Angle(mainLight.transform.up, offset) <= mainLight.pointLightOuterAngle * 0.5f + padding;
+        if (offset.sqrMagnitude >= 0.01f && Vector2.Angle(mainLight.transform.up, offset) > mainLight.pointLightOuterAngle * 0.5f)
+            return false;
+        return !MultiplayerSession.RestrictLightEnabled || RestrictedHeadlampMesh.HasLineOfSight(origin, position);
     }
 
     private float TurnOnAnimation(float elapsed)
@@ -1613,8 +1013,6 @@ internal sealed class BlackoutFireLight : MonoBehaviour
 
 
 
-
-internal sealed class BlackoutShadowCaster : MonoBehaviour;
 
 internal sealed class AlwaysBrightVisualMarker : MonoBehaviour;
 

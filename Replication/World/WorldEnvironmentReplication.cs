@@ -519,5 +519,5 @@ public class WorldEnvironmentReplication
     }
     
     private static bool LampIsDestroyed(WorldReplication.LampState l) =>
-        l == null || l.Object == null || !l.Object.activeSelf || l.Light == null || !l.Light.enabled || l.Collider == null || !l.Collider.enabled;
+        l == null || l.Object == null || !l.Object.activeSelf || l.Light == null || !BlackoutRule.IsLightEnabledBeforeBlackout(l.Light) || l.Collider == null || !l.Collider.enabled;
 }

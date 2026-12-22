@@ -262,7 +262,6 @@ internal class NetworkAvatarReplication : MonoBehaviour
         remoteBody.isPlayer = true;
         SawTuner.Apply(remoteBody, prefabPath);
         LobbyHealthRule.Apply(remoteBody, MultiplayerSession.HealthFactor, baseMaxHealth);
-        BlackoutRule.RegisterBody(remoteBody);
         remoteBody.dropWeapon = false;
         remoteBody.team = RemoteTeam(localBody);
         foreach (var chatter in avatar.GetComponentsInChildren<Chatter>(true)) DestroyImmediate(chatter);
@@ -284,6 +283,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
             remoteTailRootSprites.Add(tail == null ? new SpriteRenderer[0] : tail.GetComponentsInChildren<SpriteRenderer>(true));
         foreach (var behaviour in avatar.GetComponentsInChildren<MonoBehaviour>()) behaviour.enabled = false;
         foreach (var animator in avatar.GetComponentsInChildren<Animator>()) animator.enabled = false;
+        BlackoutRule.RegisterBody(remoteBody);
        
         var remoteCrystalTongue = avatar.GetComponentInChildren<CrystalTongue>(true);
         remoteCrystalTongueLine = remoteCrystalTongue == null ? null : remoteCrystalTongue.line;
@@ -1884,10 +1884,11 @@ internal class NetworkAvatarReplication : MonoBehaviour
         {
             Component light;
             if (!remoteVisualLayout.LightsByPath.TryGetValue(lightState.Path, out light) || light == null) continue;
+            if (light.GetComponentInParent<Headlamp>() != null) continue;
             var behaviour = light as Behaviour;
             if (behaviour != null) behaviour.enabled = lightState.Visible;
             var light2D = light as UnityEngine.Experimental.Rendering.Universal.Light2D;
-            if (light2D != null && light2D.GetComponentInParent<Headlamp>() == null)
+            if (light2D != null)
             {
                 light2D.intensity = lightState.Intensity;
                 light2D.color = lightState.Color;

@@ -418,6 +418,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
             label.sizeDelta = new Vector2(550, 52);
             warningText = OverlayUi.Text(label, "", 16, TMPro.TextAlignmentOptions.BottomRight);
             warningText.fontStyle = TMPro.FontStyles.Bold;
+            warningText.enableWordWrapping = false;
         }
         warningText.enabled = true;
         warningText.color = color;

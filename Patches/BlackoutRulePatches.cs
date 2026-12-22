@@ -1,5 +1,7 @@
+using UnityEngine.Rendering;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering.Universal;
 
 [HarmonyPatch(typeof(FireScript), "Awake")]
 internal static class BlackoutFirePatch
@@ -69,5 +71,33 @@ internal static class BlackoutPropParticlePatch
     {
         __state = BlackoutRule.IsApplied && __instance != null ? __instance.objOnDestroy : null;
         BlackoutRule.ApplyToObject(__state);
+    }
+}
+
+[HarmonyPatch(typeof(LevelLoader), "Start")]
+internal static class BlackoutLevelLoadPatch
+{
+    private static void Postfix() => BlackoutRule.InvalidateScene();
+}
+
+[HarmonyPatch(typeof(Light2D), "OnEnable")]
+internal static class BlackoutLightEnabledPatch
+{
+    private static void Postfix(Light2D __instance) => BlackoutRule.RegisterLight(__instance);
+}
+
+[HarmonyPatch(typeof(RendererLighting), nameof(RendererLighting.DrawPointLight))]
+internal static class BlackoutPointLightMeshPatch
+{
+    private static bool Prefix(CommandBuffer cmd, Light2D light, ref Mesh lightMesh, Material material)
+    {
+        var restricted = RestrictedHeadlampMesh.GetRenderMesh(light, lightMesh);
+        if (ReferenceEquals(restricted, lightMesh))
+            return true;
+        lightMesh = restricted;
+        if (restricted == null || restricted.vertexCount == 0)
+            return false;
+        RestrictedHeadlampMesh.DrawSurfaceFade(cmd, light, restricted, material);
+        return true;
     }
 }
