@@ -26,6 +26,6 @@ internal readonly struct TeamPacket : IGamePacket
     {
         var playerId = reader.ReadUInt16();
         var team = reader.ReadBinaryString();
-        return new TeamPacket(playerId, team, reader.Remaining >= sizeof(int) ? reader.ReadInt32() : 0); // TODO remove on 0.5.5 release
+        return new TeamPacket(playerId, team, reader.ReadInt32());
     }
 }
