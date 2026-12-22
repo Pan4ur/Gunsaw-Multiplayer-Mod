@@ -986,6 +986,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         var weaponBack = newBody.GetComponent<WeaponBackShow>();
         if (weaponBack != null) weaponBack.active = true;
         if (changingSpecies) player.levit?.UnGrab();
+        TransferWeaponPickupPrompts(oldBody, newBody, player.transform);
         player.bodyScript = newBody;
         MarkPositionChanged();
         player.levit = levitator;
@@ -1105,6 +1106,33 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
                 Destroy(previousAvatar);
             }
             localRespawnPending = false;
+        }
+    }
+
+    private static void TransferWeaponPickupPrompts(BodyScript oldBody, BodyScript newBody, Transform player)
+    {
+        if (!oldBody.TryGetComponent<BodyWepPickup>(out var previous) || !newBody.TryGetComponent<BodyWepPickup>(out var replacement))
+            return;
+
+        var oldAvatar = oldBody.transform.root;
+        if (previous.pickupSprite != null)
+        {
+            var prompt = previous.pickupSprite;
+            previous.pickupSprite = null;
+            replacement.pickupSprite = prompt;
+            prompt.enabled = false;
+            if (prompt.transform.IsChildOf(oldAvatar))
+                prompt.transform.SetParent(player, true);
+        }
+        
+        if (previous.outlineObj != null)
+        {
+            var outline = previous.outlineObj;
+            previous.outlineObj = null;
+            replacement.outlineObj = outline;
+            outline.SetActive(false);
+            if (outline.transform.IsChildOf(oldAvatar))
+                outline.transform.SetParent(player, true);
         }
     }
 

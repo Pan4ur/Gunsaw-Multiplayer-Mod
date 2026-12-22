@@ -47,6 +47,13 @@ internal static class UiDimensionsPatch
     [HarmonyPrefix]
     private static bool DimensionsChangedPrefix(Graphic __instance)
     {
+        var canvas = __instance.canvas;
+        if (canvas != null && canvas.pixelPerfect && canvas.renderMode != RenderMode.WorldSpace)
+        {
+            LocalRects.Remove(__instance);
+            return true;
+        }
+
         Rect current = __instance.rectTransform.rect;
         if (LocalRects.TryGetValue(__instance, out Rect previous) &&
             previous.x == current.x &&
