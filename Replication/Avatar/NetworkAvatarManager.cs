@@ -1284,6 +1284,7 @@ weapon != activeShotState.Weapon) return;
             !IsConnected || !CanGrabPlayers) return;
         var camera = Camera.main;
         if (camera == null || levitator.refBody == null) return;
+        var grabberId = PeerIdOfBody(levitator.refBody);
         var mouse = (Vector2)camera.ScreenToWorldPoint(Input.mousePosition);
         var origin = (Vector2)levitator.refBody.transform.position;
         foreach (var hit in PropHuntTelekinesisRaycastPatch.ExcludeSelf(Physics2D.LinecastAll(origin, mouse), levitator))
@@ -1295,7 +1296,7 @@ weapon != activeShotState.Weapon) return;
             var prop = collider.GetComponentInParent<PropHuntHitbox>();
             if (prop != null && PropHuntSystem.Enabled)
             {
-                if (!PropHuntSystem.CanUseGravity(levitator.refBody) || !CanGrabBody(RemoteBodyForPeer(prop.Peer))) return;
+                if (!PropHuntSystem.CanUseGravity(levitator.refBody) || !CanGrabBody(RemoteBodyForPeer(prop.Peer), grabberId)) return;
                 levitator.currentlyLevitating = collider.attachedRigidbody;
                 levitator.point = hit.point;
                 levitator.localGrabPoint = levitator.currentlyLevitating.transform.InverseTransformPoint(hit.point);
@@ -1308,7 +1309,7 @@ weapon != activeShotState.Weapon) return;
                 continue;
             }
             var remote = NetworkAvatarManager.ReplicaForBody(collider.GetComponentInParent<BodyScript>());
-            if (remote == null || !CanGrabBody(remote.remoteBody)) continue;
+            if (remote == null || !CanGrabBody(remote.remoteBody, grabberId)) continue;
             var rigidbody = hit.rigidbody == null ? collider.attachedRigidbody : hit.rigidbody;
             if (rigidbody == null) return;
             levitator.currentlyLevitating = rigidbody;
@@ -1324,12 +1325,12 @@ weapon != activeShotState.Weapon) return;
         var prop = levitator.currentlyLevitating.GetComponent<PropHuntHitbox>();
         if (prop != null)
         {
-            if (!PropHuntSystem.CanUseGravity(levitator.refBody) || !CanGrabBody(RemoteBodyForPeer(prop.Peer))) levitator.UnGrab();
+            if (!PropHuntSystem.CanUseGravity(levitator.refBody) || !CanGrabBody(RemoteBodyForPeer(prop.Peer), PeerIdOfBody(levitator.refBody))) levitator.UnGrab();
             return;
         }
         if (levitator.currentlyLevitating.GetComponentInParent<NetworkReplica>() == null) return;
         var body = levitator.currentlyLevitating.GetComponentInParent<BodyScript>();
-        if (!CanGrabPlayers || !CanGrabBody(body)) levitator.UnGrab();
+        if (!CanGrabBody(body, PeerIdOfBody(levitator.refBody))) levitator.UnGrab();
     }
 
     internal static void QueueRemoteGrab(LevitatorScript levitator)
@@ -1343,7 +1344,7 @@ weapon != activeShotState.Weapon) return;
         short index = 0;
         var localPoint = levitator.localGrabPoint;
         var hasTarget = false;
-        if (target != null && replica != null && CanGrabBody(targetBody))
+        if (target != null && replica != null && CanGrabBody(targetBody, PeerIdOfBody(levitator.refBody)))
         {
             var limb = target.GetComponent<LimbScript>();
             if (prop != null && PropHuntSystem.CanUseGravity(levitator.refBody))
@@ -1374,9 +1375,11 @@ weapon != activeShotState.Weapon) return;
         LocalPlayerReplication.Instance.outgoingGrabPeerId = 0;
     }
 
-    internal static bool CanGrabBody(BodyScript body)
+    internal static bool CanGrabBody(BodyScript body, ushort grabberId)
     {
         if (body == null || !CanGrabPlayers) return false;
+        var carrierId = PlayerCarrySystem.CarrierOf(grabberId);
+        if (carrierId != 0 && carrierId == PeerIdOfBody(body)) return false;
         if (PropHuntSystem.Enabled) return PropHuntSystem.CanBeGrabbed(body);
         if (!GrabOnlyUnconscious) return true;
         var replica = NetworkAvatarManager.ReplicaForBody(body);

@@ -169,6 +169,7 @@ internal static class MultiplayerPlayerGrabPatch
     {
         if (__instance == null || ClientLevitatorPropPatch.ShouldReleaseGrab(__instance)) return;
         NetworkAvatarManager.TryGrabRemotePlayer(__instance);
+        NetworkAvatarManager.ValidateRemoteGrab(__instance);
         NpcReplication.TryGrabClientCorpse(__instance);
     }
 }

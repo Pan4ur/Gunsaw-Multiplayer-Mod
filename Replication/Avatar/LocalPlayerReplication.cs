@@ -476,7 +476,7 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     internal void ReceivePlayerGrab(ushort senderId, PlayerGrabPacket packet)
     {
         if (PropHuntSystem.Enabled && !PropHuntSystem.IsHunter(senderId)) return;
-        if (!MultiplayerSession.CanGrabPlayers || !packet.IsGrabbing)
+        if (!MultiplayerSession.CanGrabPlayers || !packet.IsGrabbing || PlayerCarrySystem.CarrierOf(senderId) == MultiplayerSession.LocalPeerId)
         {
             if (incomingGrabber == senderId) incomingGrabUntil = 0f;
             if (appliedGrabber == senderId) appliedGrabUntil = 0f;
@@ -508,7 +508,12 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         if (Time.unscaledTime > incomingGrabUntil || !MultiplayerSession.CanGrabPlayers) return;
         var player = PlayerScript.player;
         var body = player?.bodyScript;
-        if (body == null || !CanGrabBody(body)) { incomingGrabUntil = 0f; return; }
+        if (body == null || !CanGrabBody(body, incomingGrabber))
+        {
+            incomingGrabUntil = 0f;
+            if (appliedGrabber == incomingGrabber) appliedGrabUntil = 0f;
+            return;
+        }
         if (PropHuntSystem.Enabled && incomingGrab.Kind == 3)
         {
             var disguise = body.GetComponent<PropHuntDisguise>();
