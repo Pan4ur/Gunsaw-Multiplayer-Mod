@@ -159,14 +159,11 @@ internal sealed class PlayerCarryPair
         RestoreRenderPose();
         if (!carrying) return;
         var target = BodyForPeer(targetId);
-        var carrier = BodyForPeer(carrierId);
-        if (target == null || carrier == null || target.mainTorso == null ||
+        if (target == null || target.mainTorso == null ||
             !targetPoses.TryGetValue(target, out var parts)) return;
-        var torso = carrier.mainTorso != null ? carrier.mainTorso : carrier.rb;
-        if (torso == null) return;
+        if (RenderAnchor() is not Vector2 anchor) return;
 
         var remote = NetworkAvatarManager.IsRemoteAvatarBody(target);
-        var anchor = (Vector2)torso.transform.position + new Vector2(0f, 0.05f);
         var delta = anchor - (Vector2)target.mainTorso.transform.position;
         foreach (var part in parts)
         {
@@ -189,6 +186,22 @@ internal sealed class PlayerCarryPair
             transform.SetPositionAndRotation(pose.Position, pose.Rotation);
         }
         if (remote) ApplyRemoteArmPose(target, anchor, Quaternion.Euler(0f, 0f, 80f), false);
+    }
+
+    internal Vector2? RenderPosition(BodyScript target)
+    {
+        if (target.mainTorso == null || !targetPoses.ContainsKey(target) || RenderAnchor() is not Vector2 anchor)
+            return null;
+
+        return anchor + (Vector2)(target.rb.transform.position - target.mainTorso.transform.position);
+    }
+
+    private Vector2? RenderAnchor()
+    {
+        var carrier = BodyForPeer(carrierId);
+        if (carrier == null) return null;
+        var torso = carrier.mainTorso != null ? carrier.mainTorso : carrier.rb;
+        return torso != null ? (Vector2)torso.transform.position + new Vector2(0f, 0.05f) : null;
     }
 
     internal void RestoreRenderPose()

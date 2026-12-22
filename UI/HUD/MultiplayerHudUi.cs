@@ -76,7 +76,6 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
        // hostText.text = "HOSTING  " + MultiplayerSession.PlayerCount + "/" + MultiplayerSession.MaxPlayers + " PLAYERS";
        // hostText.gameObject.SetActive(null == PlayerScript.player || PlayerScript.player.canvasVisible);
         if (playersPanel.activeSelf) UpdatePlayers();
-        UpdateNameTags();
         UpdateCoopMarkers();
         UpdateChatBubbles(hud);
         var inLobby = SceneManager.GetActiveScene().name == "LevelSelect";
@@ -456,8 +455,9 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         return new FinalLeaderboardRow { Root = rootObject, Background = rootObject.GetComponent<Image>(), Visual = visualObject.transform, Stats = stats };
     }
 
-    private void UpdateNameTags()
+    internal void UpdateNameTags()
     {
+        if (root == null || !root.activeInHierarchy || !MultiplayerSession.IsInLobby) return;
         var camera = Camera.main;
         if (camera == null) return;
         activeNameTags.Clear();
@@ -476,7 +476,7 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
                 continue;
             }
             var scale = Mathf.Clamp(Mathf.Abs(body.characterScale), 0.7f, 1.8f);
-            var position = body.inVehicle ? body.transform.position : (Vector3) body.rb.position;
+            var position = body.inVehicle ? body.transform.position : (Vector3)(PlayerCarrySystem.CarriedRenderPosition(remote.PeerId, body) ?? body.rb.position);
             var screen = camera.WorldToScreenPoint(position + Vector3.up * (1.35f * scale));
             if (screen.z <= 0f) continue;
             activeNameTags.Add(body);
@@ -757,25 +757,24 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
 
     private static void UpdateHeadVisual(List<Image> parts, Transform visual, BodyScript body, float width)
     {
-        if (body == null)
+        var head = body == null ? null : body.headTransform;
+        if (head == null || !head.gameObject.activeInHierarchy)
         {
             for (var index = 0; index < parts.Count; index++) parts[index].gameObject.SetActive(false);
             return;
         }
-        var head = body.headTransform;
-        if (head == null)
-        {
-            for (var index = 0; index < parts.Count; index++) parts[index].gameObject.SetActive(false);
-            return;
-        }
-        var renderers = head.GetComponentsInChildren<SpriteRenderer>(true);
+        var renderers = head.GetComponentsInChildren<SpriteRenderer>();
         var main = head.GetComponent<SpriteRenderer>();
         if (main == null || main.sprite == null)
         {
             foreach (var renderer in renderers)
                 if (renderer != null && renderer.sprite != null) { main = renderer; break; }
         }
-        if (main == null || main.sprite == null) return;
+        if (main == null || main.sprite == null)
+        {
+            for (var index = 0; index < parts.Count; index++) parts[index].gameObject.SetActive(false);
+            return;
+        }
       
         var headWidth = main.sprite.bounds.size.x;
         if (main.sprite.rect.width == 18f && main.sprite.pixelsPerUnit == 28f)

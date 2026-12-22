@@ -15,6 +15,12 @@ internal static class PlayerCarrySystem
     internal static bool IsLocalCarrier => PairForPeer(MultiplayerSession.LocalPeerId)?.IsLocalCarrier == true;
     internal static bool IsLocalTarget => IsCarriedPeer(MultiplayerSession.LocalPeerId);
     internal static bool IsCarriedPeer(ushort peerId) => PairForPeer(peerId)?.targetId == peerId;
+    internal static Vector2? CarriedRenderPosition(ushort peerId, BodyScript body)
+    {
+        var pair = PairForPeer(peerId);
+        return pair != null && pair.targetId == peerId ? pair.RenderPosition(body) : null;
+    }
+
     internal static ushort CarrierOf(ushort peerId)
     {
         var pair = PairForPeer(peerId);

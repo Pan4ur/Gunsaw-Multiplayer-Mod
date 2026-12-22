@@ -91,6 +91,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
 
     private void OnEnable()
     {
+        Canvas.preWillRenderCanvases += UpdateNameTags;
         Camera.onPreCull += ApplyCarryPoseBeforeRender;
         Camera.onPostRender += RestoreCarryPoseAfterRender;
         RenderPipelineManager.beginContextRendering += ApplyCarryPoseBeforeRender;
@@ -100,6 +101,7 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
     private void OnDisable()
     {
         if (warningText != null) warningText.enabled = false;
+        Canvas.preWillRenderCanvases -= UpdateNameTags;
         Camera.onPreCull -= ApplyCarryPoseBeforeRender;
         Camera.onPostRender -= RestoreCarryPoseAfterRender;
         RenderPipelineManager.beginContextRendering -= ApplyCarryPoseBeforeRender;
@@ -107,6 +109,11 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         PlayerCarrySystem.RestoreRenderPose();
         RestoreSlowmoHud();
         UpdateChatCursor(false);
+    }
+
+    private void UpdateNameTags()
+    {
+        if (nativeUi != null) nativeUi.UpdateNameTags();
     }
 
     private static void ApplyCarryPoseBeforeRender(Camera camera) => PlayerCarrySystem.LateTick();
