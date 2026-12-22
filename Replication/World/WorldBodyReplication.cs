@@ -11,9 +11,9 @@ public class WorldBodyReplication
     internal WorldBodyProperties? CaptureMapProperties(Rigidbody2D body, CrateScript crate)
     {
         var properties = MapPropertiesFor(body);
-        if (crate == null || properties?.CrateHealth is not float previous) return properties;
+        if (crate == null || (crate.breakType != CrateScript.BreakType.Explode && properties?.CrateHealth == null)) return properties;
         var health = Mathf.Clamp(crate.health, 0, AdvancedPlayerActionPacket.MaxHealthAmount);
-        if (health == previous) return properties;
+        if (health == properties?.CrateHealth) return properties;
         return RecordCrateHealth(body, health);
     }
 

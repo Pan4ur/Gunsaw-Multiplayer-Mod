@@ -690,8 +690,12 @@ public class WorldReplication : MonoBehaviour
             var awake = body != null && body.IsAwake();
             WorldBodySnapshot previous;
             var hasPrevious = lastSerializedBodyStates.TryGetValue(pair.Key, out previous);
-            if (!fullSnapshot && body != null && !awake && bodies.BodyLayoutFor(body).VehiclePart == null &&
-                hasPrevious && !previous.Awake) continue;
+            if (!fullSnapshot && body != null && !awake && hasPrevious && !previous.Awake)
+            {
+                var layout = bodies.BodyLayoutFor(body);
+                if (layout.VehiclePart == null && (layout.Crate == null || layout.Crate.breakType != CrateScript.BreakType.Explode))
+                    continue;
+            }
             var state = CaptureWorldBodyState(pair.Key, body, awake);
             var stateChanged = !hasPrevious || !state.WireEquals(previous);
             if (stateChanged)
