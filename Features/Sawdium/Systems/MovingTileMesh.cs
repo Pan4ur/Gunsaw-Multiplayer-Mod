@@ -12,6 +12,7 @@ internal sealed class MovingTileMesh
     private readonly Bounds[] groups;
     private readonly int firstLeaf;
     private readonly Plane[] padded = new Plane[6];
+    private readonly Vector3[] absoluteNormals = new Vector3[6];
     private readonly List<int> retained = new();
     private bool built, reduced;
 
@@ -44,14 +45,29 @@ internal sealed class MovingTileMesh
     public void Apply(Plane[] planes)
     {
         bool changed = !built;
+        var bounds = groups[1];
+        var center = bounds.center;
+        var extents = bounds.extents;
         for (int i = 0; i < planes.Length && !changed; ++i)
-            changed = !planes[i].normal.Equals(padded[i].normal) || planes[i].distance > padded[i].distance;
+        {
+            var delta = padded[i].normal - planes[i].normal;
+            if (delta.Equals(Vector3.zero))
+            {
+                changed = planes[i].distance > padded[i].distance;
+                continue;
+            }
+            float margin = padded[i].distance - planes[i].distance + Vector3.Dot(delta, center);
+            float radius = Mathf.Abs(delta.x) * extents.x + Mathf.Abs(delta.y) * extents.y + Mathf.Abs(delta.z) * extents.z;
+            changed = margin < radius;
+        }
         if (changed)
         {
             for (int i = 0; i < planes.Length; ++i)
             {
                 padded[i] = planes[i];
                 padded[i].distance += 1.5f;
+                var normal = planes[i].normal;
+                absoluteNormals[i] = new Vector3(Mathf.Abs(normal.x), Mathf.Abs(normal.y), Mathf.Abs(normal.z));
             }
             retained.Clear();
             Collect(1, 0, firstLeaf);
@@ -74,11 +90,13 @@ internal sealed class MovingTileMesh
         var center = bounds.center;
         var extents = bounds.extents;
         bool inside = true;
-        foreach (var plane in padded)
+        for (int i = 0; i < padded.Length; ++i)
         {
+            var plane = padded[i];
             var n = plane.normal;
             float distance = Vector3.Dot(n, center) + plane.distance;
-            float radius = Mathf.Abs(n.x) * extents.x + Mathf.Abs(n.y) * extents.y + Mathf.Abs(n.z) * extents.z;
+            var absolute = absoluteNormals[i];
+            float radius = absolute.x * extents.x + absolute.y * extents.y + absolute.z * extents.z;
             if (distance < -radius) return;
             inside &= distance >= radius;
         }
