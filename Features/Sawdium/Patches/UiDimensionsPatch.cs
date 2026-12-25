@@ -17,6 +17,8 @@ internal static class UiDimensionsPatch
         try
         {
             SawdiumHarmony.Instance.PatchAll(typeof(UiDimensionsPatch));
+            SawdiumHarmony.Instance.Patch(AccessTools.Method(typeof(PlayerScript), nameof(PlayerScript.BodyWeaponChanged)),
+                postfix: new HarmonyMethod(typeof(UiDimensionsPatch), nameof(RefreshWeaponMenu)));
 
             logger.LogInfo("[UI dimensions] guards unchanged local geometry while parent transforms move.");
             return true;
@@ -47,14 +49,9 @@ internal static class UiDimensionsPatch
     [HarmonyPrefix]
     private static bool DimensionsChangedPrefix(Graphic __instance)
     {
-        var canvas = __instance.canvas;
-        if (canvas != null && canvas.pixelPerfect && canvas.renderMode != RenderMode.WorldSpace)
-        {
-            LocalRects.Remove(__instance);
-            return true;
-        }
-
-        Rect current = __instance.rectTransform.rect;
+        Rect current = __instance.GetComponentInParent<Mask>() != null
+            ? __instance.GetPixelAdjustedRect()
+            : __instance.rectTransform.rect;
         if (LocalRects.TryGetValue(__instance, out Rect previous) &&
             previous.x == current.x &&
             previous.y == current.y &&
@@ -66,6 +63,13 @@ internal static class UiDimensionsPatch
 
         LocalRects[__instance] = current;
         return true;
+    }
+
+    private static void RefreshWeaponMenu(PlayerScript __instance)
+    {
+        if (__instance.curWeaponMenu == null) return;
+        foreach (var graphic in __instance.curWeaponMenu.GetComponentsInChildren<Graphic>(true))
+            graphic.SetVerticesDirty();
     }
 
     private sealed class GraphicReferenceComparer : IEqualityComparer<Graphic>

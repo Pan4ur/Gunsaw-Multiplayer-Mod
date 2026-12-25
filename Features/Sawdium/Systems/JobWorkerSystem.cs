@@ -20,8 +20,11 @@ internal sealed class JobWorkerSystem : IDisposable
         return true;
     }
 
+    internal static bool Stable(float before, float after) =>
+        Math.Max(before, after) <= Math.Min(before, after) * 1.05f;
+
     internal static bool Faster(float before, float trial, float after, float before95, float trial95, float after95) =>
-        Math.Max(before, after) <= Math.Min(before, after) * 1.05f &&
+        Stable(before, after) &&
         trial < Math.Min(before, after) * .95f && trial95 <= Math.Min(before95, after95);
 
     public JobWorkerSystem() => JobsUtility.JobWorkerCount = 0;

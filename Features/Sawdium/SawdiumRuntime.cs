@@ -21,9 +21,10 @@ internal sealed class SawdiumRuntime : MonoBehaviour
     private ParallaxMeshSystem? parallaxMesh;
     private LiveRenderingSystem? liveRendering;
     private JobWorkerSystem? jobWorkers;
-    private FrameBudgetProbe? frameBudget;
     private DistantSawAudio? distantSawAudio;
     private readonly DistanceChecks distanceChecks = new();
+    private WorkerTrialSettings? workerTrialKey;
+    private bool cachedParallel;
 
     public void Initialize(ManualLogSource log, bool preferOriginalTextures, bool enabled, bool sky)
     {
@@ -107,14 +108,6 @@ internal sealed class SawdiumRuntime : MonoBehaviour
         distanceChecks.Tick();
         parallaxMesh?.Tick();
         dynamicAtlas?.Tick(SceneManager.GetActiveScene());
-        frameBudget?.Tick(pendingSceneWorkCoroutine == null && PlayerScript.player != null && GameManager.main != null);
-        if (frameBudget?.Completed == true)
-        {
-            if (optimizeSky && frameBudget.NegligiblePresentationWait) liveRendering?.ReleaseFallback();
-            frameBudget.Dispose();
-            frameBudget = null;
-        }
-
         if (configuredAsset != null || Time.unscaledTime < nextAttempt)
             return;
 
@@ -161,8 +154,7 @@ internal sealed class SawdiumRuntime : MonoBehaviour
         ParticleShapeGridPatch.Uninstall();
         if (!ParticleShapeGridPatch.Installed) jobWorkers?.Dispose();
         jobWorkers = null;
-        frameBudget?.Dispose();
-        frameBudget = null;
+        workerTrialKey = null;
         RainParticleCollisionPatch.Uninstall();
         SpriteAtlasAssignmentPatch.Uninstall();
         Light2DUpdatePatch.Uninstall();
@@ -207,14 +199,12 @@ internal sealed class SawdiumRuntime : MonoBehaviour
         distantSawAudio?.Dispose();
         distantSawAudio = null;
         NativeCircleGeometryPatch.Uninstall();
-        frameBudget?.Dispose();
-        frameBudget = new FrameBudgetProbe(Logger, scene.name);
         if (pendingSceneWorkCoroutine != null)
             StopCoroutine(pendingSceneWorkCoroutine);
 
         liveRendering?.ResetScene();
         parallaxMesh?.Dispose();
-        dynamicAtlas?.Dispose();
+        dynamicAtlas?.ResetScene();
         sceneWarmupPercent = 0;
         pendingSceneWorkCoroutine = StartCoroutine(QueueSceneWorkAfterSettle(scene));
     }
@@ -225,7 +215,15 @@ internal sealed class SawdiumRuntime : MonoBehaviour
 
     private IEnumerator QueueSceneWorkAfterSettle(Scene scene)
     {
-        yield return new WaitForSecondsRealtime(2f);
+        while (scene.IsValid() && scene.isLoaded && SceneLoader.main && SceneLoader.main.isLoading)
+            yield return null;
+        yield return null;
+        yield return null;
+        if (!GameManager.main || LevelEditor.main)
+        {
+            pendingSceneWorkCoroutine = null;
+            yield break;
+        }
         if (scene.IsValid() && scene.isLoaded)
         {
             sceneWarmupPercent = 5;
@@ -257,7 +255,7 @@ internal sealed class SawdiumRuntime : MonoBehaviour
                     if (optimizeSky) pendingSkyWork = StartCoroutine(liveRendering.EnableSky(scene));
                 }
                 if (jobWorkers?.CanTrial == true && PlayerScript.player && GameManager.main)
-                    yield return MeasureWorkers();
+                    yield return MeasureWorkers(scene);
             }
         }
         pendingSceneWorkCoroutine = null;
@@ -279,8 +277,20 @@ internal sealed class SawdiumRuntime : MonoBehaviour
         return false;
     }
 
-    private IEnumerator MeasureWorkers()
+    private WorkerTrialSettings GetWorkerTrialKey(Scene scene) => new(scene, optimizeSky);
+
+    private IEnumerator MeasureWorkers(Scene scene)
     {
+        var key = GetWorkerTrialKey(scene);
+        if (workerTrialKey == key)
+        {
+            if (!cachedParallel || TryParallel())
+            {
+                Logger.LogInfo($"[Job workers] Reused selection for '{scene.name}': {(cachedParallel ? 4 : 0)}.");
+                yield break;
+            }
+            workerTrialKey = null;
+        }
         yield return new WaitForSecondsRealtime(1f);
         int sampleCount = Mathf.Clamp(Mathf.RoundToInt(1f / Time.unscaledDeltaTime), 60, 300);
         var frames = new float[sampleCount];
@@ -305,7 +315,13 @@ internal sealed class SawdiumRuntime : MonoBehaviour
             Array.Sort(frames);
             p95[pass] = frames[Mathf.CeilToInt(sampleCount * .95f) - 1];
         }
-        bool parallel = JobWorkerSystem.Faster(mean[0], mean[1], mean[2], p95[0], p95[1], p95[2]) && TryParallel();
+        bool faster = JobWorkerSystem.Faster(mean[0], mean[1], mean[2], p95[0], p95[1], p95[2]);
+        bool parallel = faster && TryParallel();
+        if (JobWorkerSystem.Stable(mean[0], mean[2]) && (!faster || parallel) && key.Equals(GetWorkerTrialKey(scene)))
+        {
+            workerTrialKey = key;
+            cachedParallel = parallel;
+        }
         Logger.LogInfo($"[Job workers] 0/4/0 mean ms={mean[0]:F3}/{mean[1]:F3}/{mean[2]:F3}, p95={p95[0]:F3}/{p95[1]:F3}/{p95[2]:F3}, selected={(parallel ? 4 : 0)}");
     }
 
@@ -318,5 +334,29 @@ internal sealed class SawdiumRuntime : MonoBehaviour
         originalDynamicBatching = asset.supportsDynamicBatching;
         asset.supportsDynamicBatching = true;
         Logger.LogInfo("[Rendering] dynamic batching enabled.");
+    }
+
+    private sealed record WorkerTrialSettings
+    {
+        public string Scene { get; }
+        public string Level { get; }
+        public int Quality { get; }
+        public int Width { get; }
+        public int Height { get; }
+        public int VSync { get; }
+        public int FrameRate { get; }
+        public bool Sky { get; }
+
+        public WorkerTrialSettings(Scene scene, bool sky)
+        {
+            Scene = string.IsNullOrEmpty(scene.path) ? scene.name : scene.path;
+            Level = scene.name == "LevelLoader" && SceneLoader.main ? SceneLoader.main.levelEditString : "";
+            Quality = QualitySettings.GetQualityLevel();
+            Width = Screen.width;
+            Height = Screen.height;
+            VSync = QualitySettings.vSyncCount;
+            FrameRate = Application.targetFrameRate;
+            Sky = sky;
+        }
     }
 }

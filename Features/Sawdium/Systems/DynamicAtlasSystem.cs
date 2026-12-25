@@ -23,6 +23,7 @@ internal sealed class DynamicAtlasSystem : IDisposable
     private readonly Dictionary<Sprite, ReplacementInfo> replacements = new Dictionary<Sprite, ReplacementInfo>();
     private readonly Dictionary<Sprite, Sprite> originals = new Dictionary<Sprite, Sprite>();
     private readonly List<Texture2D> atlases = new List<Texture2D>();
+    private CachedPage[]? cachedPages;
     private readonly Dictionary<MaterialKey, Material> secondaryMaterials = new Dictionary<MaterialKey, Material>();
     private readonly Dictionary<Material, Material> originalMaterials = new Dictionary<Material, Material>();
     private readonly Dictionary<Material, MaterialCopies> copiesBySource = new();
@@ -57,7 +58,7 @@ internal sealed class DynamicAtlasSystem : IDisposable
     public IEnumerator Rebuild(Scene targetScene)
     {
         Stopwatch stopwatch = Stopwatch.StartNew();
-        RestoreAndRelease();
+        ResetScene();
         scene = targetScene;
         isBuilding = true;
         Stopwatch frameWork = Stopwatch.StartNew();
@@ -97,6 +98,7 @@ internal sealed class DynamicAtlasSystem : IDisposable
 
         if (textureSets.Length < 2)
         {
+            ReleaseAtlases();
             log.LogInfo($"[Sprite atlas] scene='{targetScene.name}': only {textureSets.Length} eligible texture set(s), skipped.");
             isBuilding = false;
             BuildProgress = 100;
@@ -105,17 +107,26 @@ internal sealed class DynamicAtlasSystem : IDisposable
 
         BuildProgress = 10;
         yield return null;
-        List<PagePlan> pages = textureSets
+        var requested = new HashSet<TextureSetKey>(textureSets.Select(set => set.Key));
+        CachedPage[] reusedPages = cachedPages?.Where(page => page.Matches(requested)).ToArray() ?? Array.Empty<CachedPage>();
+        cachedPages = reusedPages.Length == 0 ? null : reusedPages;
+        ReleaseAtlases(keepCache: true);
+        int firstNewAtlas = atlases.Count;
+        var retained = new HashSet<TextureSetKey>(reusedPages.SelectMany(page => page.Plan.Placements).Select(item => item.Source.Key));
+        List<PagePlan> pages = reusedPages.Select(page => page.Plan).Concat(textureSets
             .Where(textureSet => textureSet.Primary != null)
+            .Where(textureSet => !retained.Contains(textureSet.Key))
             .GroupBy(TextureCompatibilityKey.Create)
-            .SelectMany(group => Pack(group, group.Key))
+            .SelectMany(group => Pack(group, group.Key)))
             .ToList();
+        CachedPage[] nextCache = reusedPages.Concat(pages.Skip(reusedPages.Length).Select(page => new CachedPage(page))).ToArray();
         Dictionary<TextureSetKey, Placement> placements = new Dictionary<TextureSetKey, Placement>();
         int builtPages = 0;
         foreach (PagePlan page in pages)
         {
-            yield return BuildAtlases(page, atlases.Count, true);
-            foreach (Placement placement in page.Placements.Where(item => item.Copied))
+            if (builtPages >= reusedPages.Length)
+                yield return BuildAtlases(page, atlases.Count, true);
+            foreach (Placement placement in page.Placements.Where(item => item.Copied && requested.Contains(item.Source.Key)))
             {
                 placements[placement.Source.Key] = placement;
             }
@@ -153,14 +164,16 @@ internal sealed class DynamicAtlasSystem : IDisposable
             }
         }
 
-        for (int i = 0; i < atlases.Count; i++)
+        var primaryAtlases = new HashSet<Texture2D>(placements.Values.Select(item => item.PrimaryAtlas!));
+        for (int i = firstNewAtlas; i < atlases.Count; i++)
         {
             Texture2D atlas = atlases[i];
             if (atlas != null)
-                FinalizeAtlas(atlas);
+                FinalizeAtlas(atlas, primaryAtlases.Contains(atlas));
             BuildProgress = 90 + (i + 1) * 5 / atlases.Count;
             yield return null;
         }
+        cachedPages = nextCache;
 
         BuildProgress = 95;
         active = this;
@@ -187,7 +200,7 @@ internal sealed class DynamicAtlasSystem : IDisposable
             $"sprites={replacements.Count}, render targets remapped={remapped}, secondary atlases={pages.Count(page => page.Key.HasSecondary)}, " +
             $"water renderers excluded={excludedWaterRendererIds.Count}, " +
             $"mipmapped atlases={pages.Count(page => page.Key.MaxMipCount > 1)}, " +
-            $"filters=[Point:{textureSets.Count(set => set.Primary != null && set.Primary.filterMode == FilterMode.Point)}, " +
+            $"cached pages={reusedPages.Length}/{pages.Count}, filters=[Point:{textureSets.Count(set => set.Primary != null && set.Primary.filterMode == FilterMode.Point)}, " +
             $"Bilinear:{textureSets.Count(set => set.Primary != null && set.Primary.filterMode == FilterMode.Bilinear)}, " +
             $"Trilinear:{textureSets.Count(set => set.Primary != null && set.Primary.filterMode == FilterMode.Trilinear)}], build={stopwatch.Elapsed.TotalMilliseconds:F1} ms.");
     }
@@ -232,6 +245,8 @@ internal sealed class DynamicAtlasSystem : IDisposable
     }
 
     public void Dispose() => RestoreAndRelease();
+
+    public void ResetScene() => RestoreAndRelease(keepAtlases: true);
 
     public void SyncMaterials()
     {
@@ -418,7 +433,7 @@ internal sealed class DynamicAtlasSystem : IDisposable
         }
     }
 
-    private void RestoreAndRelease()
+    private void RestoreAndRelease(bool keepAtlases = false)
     {
         maintenance?.Dispose();
         maintenance = null;
@@ -449,16 +464,13 @@ internal sealed class DynamicAtlasSystem : IDisposable
         foreach (Sprite replacement in originals.Keys)
             if (replacement != null)
                 UnityEngine.Object.Destroy(replacement);
-        foreach (Texture2D atlas in atlases)
-            if (atlas != null)
-                UnityEngine.Object.Destroy(atlas);
+        ReleaseAtlases(keepCache: keepAtlases);
         foreach (Material material in secondaryMaterials.Values)
             if (material != null)
                 UnityEngine.Object.Destroy(material);
 
         replacements.Clear();
         originals.Clear();
-        atlases.Clear();
         secondaryMaterials.Clear();
         originalMaterials.Clear();
         copiesBySource.Clear();
@@ -472,6 +484,20 @@ internal sealed class DynamicAtlasSystem : IDisposable
         rendererIds.Clear();
         imageIds.Clear();
         dynamicDetectionPassesLeft = 0;
+    }
+
+    private void ReleaseAtlases(bool keepCache = false)
+    {
+        if (!keepCache) cachedPages = null;
+        var retained = new HashSet<Texture2D>(cachedPages?.SelectMany(page => page.Plan.Placements)
+            .SelectMany(item => new[] { item.PrimaryAtlas, item.SecondaryAtlas }).Where(texture => texture != null).Cast<Texture2D>()
+            ?? Enumerable.Empty<Texture2D>());
+        for (int i = atlases.Count - 1; i >= 0; i--)
+        {
+            if (retained.Contains(atlases[i])) continue;
+            if (atlases[i] != null) UnityEngine.Object.Destroy(atlases[i]);
+            atlases.RemoveAt(i);
+        }
     }
 
     private void BeginDynamicDetection()
@@ -768,9 +794,9 @@ internal sealed class DynamicAtlasSystem : IDisposable
         atlas.Apply(updateMipmaps, false);
     }
 
-    private static void FinalizeAtlas(Texture2D atlas)
+    private static void FinalizeAtlas(Texture2D atlas, bool keepReadable)
     {
-        atlas.Apply(false, true);
+        if (!keepReadable) atlas.Apply(false, true);
         atlas.hideFlags = HideFlags.HideAndDontSave;
     }
 
@@ -969,6 +995,38 @@ internal sealed class DynamicAtlasSystem : IDisposable
         public int SourceCrc;
         public bool NeedsRefresh;
         public readonly List<Material> Materials = new();
+    }
+
+    private sealed class CachedPage
+    {
+        public readonly PagePlan Plan;
+        private readonly uint[] primaryVersions;
+        private readonly uint[] secondaryVersions;
+
+        public CachedPage(PagePlan plan)
+        {
+            Plan = plan;
+            primaryVersions = plan.Placements.Select(item => item.Source.Primary.updateCount).ToArray();
+            secondaryVersions = plan.Placements.Select(item => item.Source.Secondary != null ? item.Source.Secondary.updateCount : 0).ToArray();
+        }
+
+        public bool Matches(HashSet<TextureSetKey> requested)
+        {
+            bool needed = false;
+            for (int i = 0; i < Plan.Placements.Count; i++)
+            {
+                Placement item = Plan.Placements[i];
+                if (!item.Copied || item.PrimaryAtlas == null || item.Source.Primary == null ||
+                    (Plan.Key.HasSecondary && (item.SecondaryAtlas == null || item.Source.Secondary == null)) ||
+                    item.Source.Primary.width != item.Rect.width || item.Source.Primary.height != item.Rect.height ||
+                    !TextureCompatibilityKey.Create(item.Source).Equals(Plan.Key) ||
+                    item.Source.Primary.updateCount != primaryVersions[i] ||
+                    (Plan.Key.HasSecondary && item.Source.Secondary!.updateCount != secondaryVersions[i]))
+                    return false;
+                needed |= requested.Contains(item.Source.Key);
+            }
+            return needed;
+        }
     }
 
     private sealed class PagePlan

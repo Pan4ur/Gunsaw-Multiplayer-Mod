@@ -34,13 +34,6 @@ internal sealed class LiveRenderingSystem : IDisposable
 
     public LiveRenderingSystem(ManualLogSource log) => this.log = log;
 
-    public void ReleaseFallback()
-    {
-        if (active != this || !incompatibleCloud) return;
-        ResetScene();
-        log.LogInfo("[Sawdium render] Restored stock rendering after negligible presentation waits with stock clouds.");
-    }
-
     public IEnumerator Enable(Scene scene, ParallaxMeshSystem parallax)
     {
         if (!Camera.main || !GameManager.main || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 ||

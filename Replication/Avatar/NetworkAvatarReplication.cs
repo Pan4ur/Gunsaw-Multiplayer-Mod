@@ -1878,6 +1878,7 @@ internal class NetworkAvatarReplication : MonoBehaviour
         {
             collisionRuleLocalBody = localBody;
             localPositionRevision = LocalPlayerReplication.PositionRevision;
+            collisionRuleApplied = false;
             WaitForPlayerSeparation();
         }
 
