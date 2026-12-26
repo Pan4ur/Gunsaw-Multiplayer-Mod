@@ -146,9 +146,12 @@ internal sealed class CustomLevelBrowserUi
         close.name = "Close level browser";
         MultiplayerLobbyUi.CreateIcon(close.transform, MultiplayerLobbyUi.LobbyIcon.Close, new Color(0.88f, 0.89f, 0.91f));
         close.onClick.AddListener(() => SetOpen(false));
-        search = CreateInput(panel.transform, new Vector2(-105f, 360f), new Vector2(330f, 40f), "Search levels");
+        search = CreateInput(panel.transform, new Vector2(-128f, 360f), new Vector2(284f, 40f), "Search levels");
         search.onValueChanged.AddListener(_ => Rebuild());
-        var sort = CreateButton(panel.transform, "SORT: DATE", new Vector2(169f, 360f), new Vector2(202f, 40f));
+        var diceIcon = EmbeddedSpriteLoader.Load("GunsawMultiplayer.Assets.UI.dice.png", 16f, new Vector2(0.5f, 0.5f));
+        var random = CreateIconButton(panel.transform, new Vector2(42f, 360f), new Vector2(40f, 40f), diceIcon, new Color(0.55f, 0.38f, 0.08f, 1f), "Random level");
+        random.onClick.AddListener(StartRandomLevel);
+        var sort = CreateButton(panel.transform, "SORT: DATE", new Vector2(170f, 360f), new Vector2(200f, 40f));
         sortText = sort.GetComponentInChildren<TMP_Text>();
         sort.onClick.AddListener(NextSort);
         stateText = CreateText(panel.transform, "Open the browser to load levels.", new Vector2(0f, 318f), new Vector2(540f, 28f), 13, TextAlignmentOptions.Center);
@@ -582,6 +585,15 @@ internal sealed class CustomLevelBrowserUi
         foreach (var character in source)
             if (char.IsLetterOrDigit(character)) builder.Append(char.ToLowerInvariant(character));
         return builder.ToString();
+    }
+
+    private void StartRandomLevel()
+    {
+        var query = search.text.Trim();
+        var filtered = levels.Where(entry => entry != null && Matches(entry, query)).ToArray();
+        if (filtered.Length == 0) return;
+        var entry = filtered[UnityEngine.Random.Range(0, filtered.Length)];
+        plugin.StartCatalogCustomLevel(entry.code, entry.name ?? "Untitled");
     }
 
     private void NextSort()
