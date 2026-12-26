@@ -331,27 +331,31 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
         var header = Monospace("PLAYER".PadRight(22) + "PING" + "  " + "K".PadLeft(3) + "  " + "D".PadLeft(3) + "  " +
             "AIM".PadLeft(6) + "  " + "HS".PadLeft(6) + "  " + "DMG".PadLeft(6) + "     RANK" +
             (PropHuntSystem.Enabled ? "   ROLE  " : ""));
+        var players = MultiplayerSession.PeerIds();
+        Array.Sort(players);
+        var local = MultiplayerSession.LocalPeerId;
+        var text = new System.Text.StringBuilder(header);
         if (!TeamSystem.Enabled)
         {
-            var text = header + "\n\n" + PlayerScoreLine(MultiplayerSession.LocalPeerId, MultiplayerSession.LocalPlayerName,
-                MultiplayerSession.IsHost ? 0 : MultiplayerSession.PingMs, MultiplayerSession.IsHost);
-            foreach (var remote in NetworkAvatarManager.RemotePlayers()) text += "\n" + PlayerScoreLine(remote.PeerId, remote.Name, remote.PingMs, remote.PeerId == 1);
-            SetPlayersText(text);
+            text.Append("\n\n").Append(PlayerScoreLine(local));
+            foreach (var peerId in players) text.Append('\n').Append(PlayerScoreLine(peerId));
+            SetPlayersText(text.ToString());
             return;
         }
-        var grouped = header;
+        var lines = new System.Text.StringBuilder();
         foreach (var team in TeamSystem.Names().Concat(new[] { "" }))
         {
-            var lines = "";
-            if (TeamSystem.Name(MultiplayerSession.LocalPeerId) == team)
-                lines += "\n" + PlayerScoreLine(MultiplayerSession.LocalPeerId, MultiplayerSession.LocalPlayerName,
-                    MultiplayerSession.IsHost ? 0 : MultiplayerSession.PingMs, MultiplayerSession.IsHost);
-            foreach (var remote in NetworkAvatarManager.RemotePlayers())
-                if (TeamSystem.Name(remote.PeerId) == team) lines += "\n" + PlayerScoreLine(remote.PeerId, remote.Name, remote.PingMs, remote.PeerId == 1);
-            if (lines == "" && TeamKills(team) == 0) continue;
-            grouped += "\n\n<color=#" + TeamSystem.Hex(team) + ">" + (team == "" ? "NO TEAM" : team.ToUpperInvariant()) + "  " + TeamKills(team) + "</color>" + lines;
+            lines.Clear();
+            if (TeamSystem.Name(local) == team) lines.Append('\n').Append(PlayerScoreLine(local));
+            foreach (var peerId in players)
+                if (TeamSystem.Name(peerId) == team) lines.Append('\n').Append(PlayerScoreLine(peerId));
+            var kills = TeamKills(team);
+            if (lines.Length == 0 && kills == 0) continue;
+            text.Append("\n\n<color=#").Append(TeamSystem.Hex(team)).Append('>')
+                .Append(team == "" ? "NO TEAM" : team.ToUpperInvariant()).Append("  ").Append(kills)
+                .Append("</color>").Append(lines);
         }
-        SetPlayersText(grouped);
+        SetPlayersText(text.ToString());
     }
 
     private void SetPlayersText(string text)
@@ -362,8 +366,11 @@ internal sealed class MultiplayerHudUi : MonoBehaviour
 
     private static int TeamKills(string team) => ScoreboardSystem.GetTeamKills(team);
 
-    private static string PlayerScoreLine(ushort peerId, string name, int ping, bool host)
+    private static string PlayerScoreLine(ushort peerId)
     {
+        var host = peerId == MultiplayerSession.HostPeerId;
+        var name = NetworkAvatarUtilities.SanitizePlayerName(MultiplayerSession.PlayerName(peerId));
+        var ping = peerId == MultiplayerSession.LocalPeerId ? MultiplayerSession.PingMs : MultiplayerSession.PeerPing(peerId);
         if (host) ping = 0;
         var score = ScoreboardSystem.ForPlayer(peerId);
         var rank = ScoreboardSystem.Rank(score);
