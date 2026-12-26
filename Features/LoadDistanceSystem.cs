@@ -314,9 +314,14 @@ internal static class LoadDistanceSystem
     {
         playerPositions.Clear();
 
+        bool SkipDeadPlayer(bool alive, int livesRemaining) =>
+            !alive && IsHostSimulationActive() && (!MultiplayerSession.AllowRespawn || livesRemaining == 0);
+
         var localPlayer = PlayerScript.player;
-        if (localPlayer != null)
-            AddPlayerPosition(localPlayer.bodyScript);
+        var localBody = localPlayer == null ? null : localPlayer.bodyScript;
+        var skippedDeadPlayer = localBody != null && SkipDeadPlayer(localBody.isAlive, LocalPlayerReplication.MapReadableLives);
+        if (!skippedDeadPlayer)
+            AddPlayerPosition(localBody);
 
         foreach (var remote in NetworkAvatarManager.replicas)
         {
@@ -324,6 +329,13 @@ internal static class LoadDistanceSystem
                 continue;
             
             var body = remote.Value.remoteBody;
+            var alive = body != null ? body.isAlive : remote.Value.lastRemoteAlive;
+            if (SkipDeadPlayer(alive, remote.Value.LivesRemaining))
+            {
+                skippedDeadPlayer = true;
+                continue;
+            }
+
             if (body != null && body.inVehicle)
             {
                 playerPositions.Add(body.transform.position);
@@ -336,11 +348,11 @@ internal static class LoadDistanceSystem
                 AddPlayerPosition(body, true);
         }
 
-        if (playerPositions.Count == 0 && Camera.main != null)
+        if (playerPositions.Count == 0 && !skippedDeadPlayer && Camera.main != null)
             playerPositions.Add(Camera.main.transform.position);
     }
 
-    private static void AddPlayerPosition(BodyScript body, bool allowInactive = false)
+    private static void AddPlayerPosition(BodyScript? body, bool allowInactive = false)
     {
         if (body == null || (!allowInactive && !body.gameObject.activeInHierarchy)) return;
         playerPositions.Add(GetPlayerPosition(body));
