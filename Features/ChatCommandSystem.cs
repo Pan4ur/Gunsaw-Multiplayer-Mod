@@ -7,6 +7,7 @@ internal sealed class ChatCommandSystem
     {
         ["/kill"] = message => message.Length == 5 && Kill(),
         ["/me"] = Emote,
+        ["/vote"] = Vote,
         ["/spawn"] = Spawn,
         ["/swap"] = Swap,
         ["/tp"] = Teleport,
@@ -43,6 +44,17 @@ internal sealed class ChatCommandSystem
         var end = 1;
         while (end < message.Length && !char.IsWhiteSpace(message[end])) end++;
         return commands.TryGetValue(message.Substring(0, end), out var handler) && handler(message);
+    }
+
+    private static bool Vote(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message.Substring(5)))
+            MultiplayerHud.AddSystemMessage("Usage: /vote <question>");
+        else if (MultiplayerSession.IsHost)
+            HeadlessLobbyService.Instance?.TryHandleLobbyChatCommand(MultiplayerSession.LocalPeerId, null, message);
+        else if (MultiplayerSession.IsConnected && ChatService.TryCreate(message, false, out var packet))
+            MultiplayerSession.Send(packet, MultiplayerSession.HostPeerId);
+        return true;
     }
 
     private static bool Emote(string message)

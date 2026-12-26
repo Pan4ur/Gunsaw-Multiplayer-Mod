@@ -43,6 +43,7 @@ internal sealed class HeadlessLobbyService : IDisposable
     private string defaultMapJson = "";
     private readonly AddonChannel voteChannel;
     private HeadlessVote? activeVote;
+    private readonly PeerState localVoter = new();
     private int voteId;
     private int voteRevision;
     private double nextVoteUpdate;
@@ -137,9 +138,9 @@ internal sealed class HeadlessLobbyService : IDisposable
 
     internal void UpdateLobby()
     {
+        UpdateVote();
         if (!IsEnabled) return;
         SendHelpToNewPlayers();
-        UpdateVote();
         HideHostAvatar();
         if (!startPending || !MultiplayerSession.IsHosting || SceneLoader.main == null) return;
         startPending = false;
@@ -188,10 +189,29 @@ internal sealed class HeadlessLobbyService : IDisposable
 
     internal bool TryHandleLobbyChatCommand(ushort senderId, PeerState? sender, string message)
     {
-        if (!IsEnabled || !MultiplayerSession.IsHost || string.IsNullOrWhiteSpace(message)) return false;
-        if (sender == null || !MultiplayerSession.TryGetPeerSession(senderId, out var current, out var session) ||
-            !ReferenceEquals(sender, current)) return false;
+        if (!MultiplayerSession.IsHost || string.IsNullOrWhiteSpace(message)) return false;
+        var session = 0;
+        if (senderId == MultiplayerSession.LocalPeerId && sender == null && !IsEnabled)
+        {
+            localVoter.Name = MultiplayerSession.LocalPlayerName;
+            sender = localVoter;
+        }
+        else if (sender == null || !MultiplayerSession.TryGetPeerSession(senderId, out var current, out session) ||
+                 !ReferenceEquals(sender, current)) return false;
         var command = message.Trim();
+        if (command.StartsWith("/vote", StringComparison.OrdinalIgnoreCase) &&
+            (command.Length == 5 || char.IsWhiteSpace(command[5])))
+        {
+            var question = command.Substring(5).Trim();
+            if (question.Length == 0)
+            {
+                SendChat("Usage: /vote <question>", senderId, session);
+                return true;
+            }
+            if (question.Length > 250) question = question.Substring(0, 250);
+            return StartVote(senderId, session, sender, "", question);
+        }
+        if (!IsEnabled) return false;
         if (string.Equals(command, "!help", StringComparison.OrdinalIgnoreCase))
         {
             SendHelp(senderId, session);
@@ -377,7 +397,7 @@ internal sealed class HeadlessLobbyService : IDisposable
 
     private void ReceiveVoteChoice(ushort senderId, HeadlessVoteChoice choice)
     {
-        if (IsHeadlessServer && activeVote is { } vote && MultiplayerSession.GetPeer(senderId) is PeerState voter &&
+        if (MultiplayerSession.IsHost && activeVote is { } vote && MultiplayerSession.GetPeer(senderId) is PeerState voter &&
             vote.TryCast(choice.Id, voter, choice.Yes, Time.realtimeSinceStartupAsDouble))
             nextVoteUpdate = 0;
     }
@@ -388,8 +408,14 @@ internal sealed class HeadlessLobbyService : IDisposable
             MultiplayerHud.Instance?.ReceiveHeadlessVote(status);
     }
 
-    internal bool TrySendVote(int id, bool yes) =>
-        voteChannel.TrySend(MultiplayerSession.HostPeerId, new HeadlessVoteChoice(id, yes));
+    internal bool TrySendVote(int id, bool yes)
+    {
+        if (!MultiplayerSession.IsHost)
+            return voteChannel.TrySend(MultiplayerSession.HostPeerId, new HeadlessVoteChoice(id, yes));
+        if (activeVote == null || !activeVote.TryCast(id, localVoter, yes, Time.realtimeSinceStartupAsDouble)) return false;
+        nextVoteUpdate = 0;
+        return true;
+    }
 
     private void UpdateVote()
     {
@@ -397,13 +423,17 @@ internal sealed class HeadlessLobbyService : IDisposable
         var now = Time.realtimeSinceStartupAsDouble;
         var remaining = vote.EndsAt - now;
         if (remaining > 0 && now < nextVoteUpdate) return;
-        var (yes, no, needed) = vote.Count(MultiplayerSession.PeerConnections());
+        var connected = MultiplayerSession.PeerConnections();
+        if (!IsEnabled) connected = connected.Concat(new[] { localVoter }).ToArray();
+        var (yes, no, needed) = vote.Count(connected);
         if (remaining > 0)
         {
             nextVoteUpdate = now + 1;
             var milliseconds = (ushort)Math.Min(HeadlessVote.DurationSeconds * 1000, Math.Ceiling(remaining * 1000));
             var status = new HeadlessVoteStatus(++voteRevision, vote.Id, milliseconds,
-                yes, no, needed, vote.Proposer.Name + " proposes to " + vote.Action);
+                yes, no, needed, vote.Proposer.Name + (vote.Target.Length == 0 ? ": " : " proposes to ") + vote.Action);
+            if (!IsEnabled && !ReferenceEquals(vote.Proposer, localVoter))
+                MultiplayerHud.Instance?.ReceiveHeadlessVote(status);
             foreach (var peerId in voteChannel.GetCompatiblePeerIds())
                 if (!ReferenceEquals(vote.Proposer, MultiplayerSession.GetPeer(peerId)))
                     voteChannel.TrySend(peerId, status);
@@ -412,6 +442,16 @@ internal sealed class HeadlessLobbyService : IDisposable
 
         activeVote = null;
         voteChannel.Broadcast(new HeadlessVoteStatus(++voteRevision, vote.Id, 0, 0, 0, 0, ""));
+        if (!IsEnabled)
+            MultiplayerHud.Instance?.ReceiveHeadlessVote(new HeadlessVoteStatus(voteRevision, vote.Id, 0, 0, 0, 0, ""));
+        if (vote.Target.Length == 0)
+        {
+            var total = yes + no;
+            var result = total == 0 ? "No votes" : yes == no ? "TIE" :
+                $"{Math.Round(Math.Max(yes, no) * 100d / total)}% {(yes > no ? "YES" : "NO")}";
+            SendChat($"Vote results: {vote.Action} ({result}).");
+            return;
+        }
         var passed = yes >= needed;
         SendChat($"Vote {(passed ? "passed" : "failed")}: {vote.Action} ({yes} YES, {no} NO, {needed} YES needed).");
         if (!passed) return;
@@ -563,7 +603,10 @@ internal sealed class HeadlessLobbyService : IDisposable
 
     private static bool SendChat(string text, ushort targetPeerId = 0, int? targetSession = null)
     {
-        return ChatService.TryCreate(text, true, out var packet) &&
+        if (!ChatService.TryCreate(text, true, out var packet)) return false;
+        if (MultiplayerSession.IsHost && (targetPeerId == 0 || targetPeerId == MultiplayerSession.LocalPeerId))
+            MultiplayerHud.AddSystemMessage(packet.Text);
+        return targetPeerId == MultiplayerSession.LocalPeerId ||
             MultiplayerSession.Send(packet, targetPeerId, targetSession: targetSession);
     }
 
