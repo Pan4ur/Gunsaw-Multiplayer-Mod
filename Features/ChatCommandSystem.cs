@@ -8,6 +8,8 @@ internal sealed class ChatCommandSystem
         ["/kill"] = message => message.Length == 5 && Kill(),
         ["/me"] = Emote,
         ["/vote"] = Vote,
+        ["/w"] = Whisper,
+        ["/msg"] = Whisper,
         ["/spawn"] = Spawn,
         ["/swap"] = Swap,
         ["/tp"] = Teleport,
@@ -44,6 +46,60 @@ internal sealed class ChatCommandSystem
         var end = 1;
         while (end < message.Length && !char.IsWhiteSpace(message[end])) end++;
         return commands.TryGetValue(message.Substring(0, end), out var handler) && handler(message);
+    }
+
+    private static bool Whisper(string message)
+    {
+        const string usage = "Usage: /w <player name> <message> or /msg \"<player name>\" <message>";
+        var arguments = message.Substring(message.StartsWith("/w", StringComparison.OrdinalIgnoreCase) ? 2 : 4).Trim();
+        var quoted = arguments.StartsWith("\"", StringComparison.Ordinal);
+        var quoteEnd = quoted ? arguments.IndexOf('"', 1) : -1;
+        if (arguments.Length == 0 || quoted && (quoteEnd < 2 || quoteEnd + 1 >= arguments.Length ||
+            !char.IsWhiteSpace(arguments[quoteEnd + 1])))
+        {
+            MultiplayerHud.AddSystemMessage(usage);
+            return true;
+        }
+
+        var quotedName = quoted ? arguments.Substring(1, quoteEnd - 1) : "";
+        ushort targetId = 0;
+        var targetName = "";
+        var matches = 0;
+        foreach (var peerId in MultiplayerSession.PeerIds().Concat(new[] { MultiplayerSession.LocalPeerId }))
+        {
+            var name = MultiplayerSession.PlayerName(peerId);
+            if (string.IsNullOrEmpty(name)) continue;
+            if (quoted ? !string.Equals(name, quotedName, StringComparison.OrdinalIgnoreCase) :
+                !arguments.StartsWith(name, StringComparison.OrdinalIgnoreCase) ||
+                arguments.Length > name.Length && !char.IsWhiteSpace(arguments[name.Length])) continue;
+            if (name.Length < targetName.Length) continue;
+            matches = name.Length == targetName.Length ? matches + 1 : 1;
+            targetId = peerId;
+            targetName = name;
+        }
+        if (targetId == 0 || matches > 1)
+        {
+            MultiplayerHud.AddSystemMessage(matches > 1 ? "Several players have that nickname." : "Player not found in the lobby.");
+            return true;
+        }
+
+        var text = arguments.Substring(quoted ? quoteEnd + 1 : targetName.Length).Trim();
+        if (text.Length == 0)
+        {
+            MultiplayerHud.AddSystemMessage(usage);
+            return true;
+        }
+        if (!ChatService.TryCreate("[PM] " + text, false, out var packet)) return true;
+        if (targetId != MultiplayerSession.LocalPeerId &&
+            (!MultiplayerSession.TryGetPeerSession(targetId, out var peer, out var session) ||
+             !string.Equals(peer.Name, targetName, StringComparison.OrdinalIgnoreCase) ||
+             !MultiplayerSession.Send(packet, targetId, targetSession: session)))
+        {
+            MultiplayerHud.AddSystemMessage("Could not send the private message.");
+            return true;
+        }
+        MultiplayerHud.AddSystemMessage($"[PM to {targetName}] {packet.Text.Substring(5)}");
+        return true;
     }
 
     private static bool Vote(string message)

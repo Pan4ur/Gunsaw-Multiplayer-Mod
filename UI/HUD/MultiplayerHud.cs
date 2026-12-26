@@ -737,6 +737,21 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
             }
 
             var commandName = input.Substring(0, separator);
+            if (string.Equals(commandName, "/w", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(commandName, "/msg", StringComparison.OrdinalIgnoreCase))
+            {
+                var whisperPrefix = input.Substring(separator).TrimStart();
+                var quotedPrefix = whisperPrefix.StartsWith("\"", StringComparison.Ordinal) ? whisperPrefix : "\"" + whisperPrefix;
+                foreach (var peerId in MultiplayerSession.PeerIds().Concat(new[] { MultiplayerSession.LocalPeerId }))
+                {
+                    var name = MultiplayerSession.PlayerName(peerId);
+                    if (name.IndexOf('"') < 0)
+                        AddPlayerSuggestion("\"" + name + "\"", commandName + " ", quotedPrefix);
+                    else
+                        AddPlayerSuggestion(name, commandName + " ", whisperPrefix);
+                }
+                return;
+            }
             if (string.Equals(commandName, "/swap", StringComparison.OrdinalIgnoreCase))
             {
                 var characterPrefix = input.Substring(separator).TrimStart();
@@ -812,7 +827,9 @@ internal sealed partial class MultiplayerHud : MonoBehaviour
         if (chatSuggestions.Count == 0) return;
         var chatInput = ChatInput.Substring(0, chatAutocompletePosition);
         chatInput += chatSuggestions[0];
-        if (chatSuggestions[0].StartsWith("@", StringComparison.Ordinal) || string.Equals(chatInput, "/tp", StringComparison.OrdinalIgnoreCase) || string.Equals(chatInput, "/ban", StringComparison.OrdinalIgnoreCase)) 
+        if (chatSuggestions[0].StartsWith("@", StringComparison.Ordinal) || string.Equals(chatInput, "/tp", StringComparison.OrdinalIgnoreCase) || string.Equals(chatInput, "/ban", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(chatInput, "/w", StringComparison.OrdinalIgnoreCase) || string.Equals(chatInput, "/msg", StringComparison.OrdinalIgnoreCase) ||
+            chatInput.StartsWith("/w ", StringComparison.OrdinalIgnoreCase) || chatInput.StartsWith("/msg ", StringComparison.OrdinalIgnoreCase))
             chatInput += " ";
         ChatInput = chatInput;
         SetChatCaretPosition(ChatInput.Length);
