@@ -829,15 +829,18 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         if (player.crosshair != null) player.crosshair.gameObject.SetActive(false);
         if (player.crossDot != null) player.crossDot.gameObject.SetActive(false);
         if (player.crossLine != null) player.crossLine.gameObject.SetActive(false);
+        if (player.underwaterSource != null) player.underwaterSource.volume = 0f;
+        player.maxFreq = 22000f;
+        player.cutoffFreq = 22000f;
+        if (ResourceManager.main != null && ResourceManager.main.mixer != null)
+            ResourceManager.main.mixer.audioMixer.SetFloat("Cutoff", player.cutoffFreq);
         var screen = ScreenFXManager.main;
         if (screen == null) return;
         screen.targetVign = 0f;
         if (screen.vign != null) screen.vign.intensity.value = 0f;
+        screen.saturation = 0f;
         screen.targetBlur = 4f;
         screen.doFogBlur = true;
-        foreach (var source in player.GetComponents<AudioSource>())
-            if (source != null && source.clip != null && source.clip.name == "Underwater")
-                source.volume = 0f;
     }
 
     private static void RestoreSpectatorVisuals(PlayerScript player)
