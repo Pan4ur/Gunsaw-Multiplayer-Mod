@@ -7,13 +7,15 @@ internal sealed class MessageData
     public string message = "";
     public string recipient = "";
     public string display = "Chat";
-    public string color = "";
     public float duration = 3;
+
+    internal bool IsScreen => string.Equals(display, "Screen", StringComparison.OrdinalIgnoreCase);
 }
 
 internal sealed class MessageDefinition : CustomPropDefinition<MessageData>
 {
     private CustomPropField[] fields;
+    private CustomPropField[]? chatFields;
     public override string TypeId => "MP/Message";
     public override string DisplayName => "Message";
     public override string Description => "On activation, sends a system chat message or a timed screen message.";
@@ -23,11 +25,24 @@ internal sealed class MessageDefinition : CustomPropDefinition<MessageData>
     {
         Integer("Activation ID", "Input signal ID", value => value.activationId, (value, number) => value.activationId = number, 0),
         Text("Message", "System message text", value => value.message, (value, text) => value.message = text),
-        Text("Display", "Chat or Screen", value => value.display, (value, text) => value.display = text.Trim()),
+        DisplayField(),
         Text("Recipient", "Blank for all, exact player name, #peer ID, or team:NAME", value => value.recipient, (value, text) => value.recipient = text.Trim()),
-        Float("Duration", "Screen seconds, 0.25–30", value => value.duration, (value, number) => value.duration = number, 3),
-        Text("Color", "HTML color such as #FFD080", value => value.color, (value, text) => value.color = text.Trim())
+        Float("Duration", "Screen seconds, 0.25–30", value => value.duration, (value, number) => value.duration = Mathf.Min(number, 30f), 0.25f)
     };
+
+    internal CustomPropField[] DisplayedFields(MessageData data) =>
+        data.IsScreen ? Fields : chatFields ??= Fields.Take(Fields.Length - 1).ToArray();
+
+    private static CustomPropField DisplayField()
+    {
+        var field = Text("Display", "Chat or Screen", value => value.display, (value, text) =>
+        {
+            if (string.Equals(text, "Chat", StringComparison.OrdinalIgnoreCase)) value.display = "Chat";
+            else if (string.Equals(text, "Screen", StringComparison.OrdinalIgnoreCase)) value.display = "Screen";
+        });
+        field.Choices = [("Chat", "Chat"), ("Screen", "Screen")];
+        return field;
+    }
 
     public override void CreateRuntime(GameObject gameObject, MessageData data) =>
         gameObject.AddComponent<MessageRuntime>().Configure(data);
@@ -43,25 +58,20 @@ internal sealed class MessageRuntime : MonoBehaviour, IActivationIdReceiver
     internal void Configure(MessageData value)
     {
         data = value;
-        if (IsScreen) LogicTickService.RegisterPresentation();
+        if (data.IsScreen) LogicTickService.RegisterPresentation();
     }
-
-    private bool IsScreen => string.Equals(data.display, "Screen", StringComparison.OrdinalIgnoreCase);
 
     private void Activate(int id)
     {
         if (data == null || id != ActivationId || !LogicTickService.CanSimulate || string.IsNullOrWhiteSpace(RuntimeText))
             return;
 
-        if (!string.IsNullOrWhiteSpace(data.display) && !IsScreen
+        if (!string.IsNullOrWhiteSpace(data.display) && !data.IsScreen
             && !string.Equals(data.display, "Chat", StringComparison.OrdinalIgnoreCase)) return;
         var filtered = !string.IsNullOrWhiteSpace(data.recipient);
-        var color = Color.white;
-        var hasColor = !string.IsNullOrEmpty(data.color) && ColorUtility.TryParseHtmlString(data.color, out color);
-        if (!hasColor) color = Color.white;
-        if (!filtered && !IsScreen)
+        if (!filtered && !data.IsScreen)
         {
-            MultiplayerSession.BroadcastSystemChat(ColoredMessage(color, hasColor), richText: true);
+            MultiplayerSession.BroadcastSystemChat(RuntimeText, richText: true);
             return;
         }
         var world = (AdvancedLogicUnityWorld)LogicTickService.Advanced.GameWorld!;
@@ -76,19 +86,16 @@ internal sealed class MessageRuntime : MonoBehaviour, IActivationIdReceiver
             if (team == null && filtered && (byPeer
                 ? (peer == 0 || player.Peer != peer)
                 : !string.Equals(MultiplayerSession.PlayerName(player.Peer), selector, StringComparison.OrdinalIgnoreCase))) continue;
-            if (IsScreen)
+            if (data.IsScreen)
             {
                 var seconds = data.duration is >= 0.25f and <= 30 ? data.duration : 3;
-                LogicTickService.RegisterPresentation().ShowMessage(player, RuntimeText.Trim(), color, seconds);
+                LogicTickService.RegisterPresentation().ShowMessage(player, RuntimeText.Trim(), Color.white, seconds);
                 continue;
             }
-            foreach (var line in MultiplayerSession.FormatColorSystemChat(ColoredMessage(color, hasColor)))
+            foreach (var line in MultiplayerSession.FormatColorSystemChat(RuntimeText))
                 if (player.Peer == MultiplayerSession.LocalPeerId) MultiplayerHud.AddSystemMessage(line);
                 else if (ChatService.TryCreate(line, true, out var packet))
                     MultiplayerSession.Send(packet, player.Peer, targetSession: player.Session);
         }
     }
-
-    private string ColoredMessage(Color color, bool hasColor) =>
-        hasColor ? "<color=#" + ColorUtility.ToHtmlStringRGBA(color) + ">" + RuntimeText + "</color>" : RuntimeText;
 }

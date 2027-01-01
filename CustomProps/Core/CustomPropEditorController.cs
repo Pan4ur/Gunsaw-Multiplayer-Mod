@@ -1214,7 +1214,8 @@ internal sealed partial class CustomPropEditorController : MonoBehaviour
     }
 
     private static bool UsesLogicInspectorLayout(CustomPropMarker marker) =>
-        marker.Definition?.EditorCategory == CustomPropCategory.AdvancedLogic && marker.Definition is not ICustomPropAreaDefinition;
+        marker.Definition is MessageDefinition ||
+        (marker.Definition?.EditorCategory == CustomPropCategory.AdvancedLogic && marker.Definition is not ICustomPropAreaDefinition);
 
     private void CreatePropInspectorButtons()
     {

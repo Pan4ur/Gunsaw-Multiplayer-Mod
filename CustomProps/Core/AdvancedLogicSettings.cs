@@ -30,6 +30,8 @@ internal sealed partial class CustomPropEditorController
 
     private CustomPropField[] DisplayedFields(CustomPropMarker marker)
     {
+        if (marker.Definition is MessageDefinition messageDefinition && marker.Instance.Data is MessageData message)
+            return messageDefinition.DisplayedFields(message);
         var fields = marker.Definition?.Fields ?? [];
         if (marker.Definition is not AdvancedLogicDefinition definition || marker.Instance.Data is not AdvancedLogicData data)
             return fields;
