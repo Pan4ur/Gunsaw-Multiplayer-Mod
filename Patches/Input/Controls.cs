@@ -7,10 +7,10 @@ using UnityEngine.EventSystems;
 // Stores constants to use across all patches and precaches them
 public static class Controls
 {
-    public static readonly string[] newControls = new string[] { "Open chat", "Close chat", "See players", "Markers", "Whine", "Graffiti", "Headlamp", "Emotes" };
-    public static readonly int[] defaultValues = new int[] { (int)KeyCode.Return, (int)KeyCode.Escape, (int)KeyCode.Tab, (int)KeyCode.M, (int)KeyCode.B, (int)KeyCode.T, (int)KeyCode.L, (int)KeyCode.N };
+    public static readonly string[] newControls = new string[] { "Open chat", "Close chat", "See players", "Markers", "Whine", "Graffiti", "Headlamp", "Emotes", "Share ammo" };
+    public static readonly int[] defaultValues = new int[] { (int)KeyCode.Return, (int)KeyCode.Escape, (int)KeyCode.Tab, (int)KeyCode.M, (int)KeyCode.B, (int)KeyCode.T, (int)KeyCode.L, (int)KeyCode.N, (int)KeyCode.J };
 
-    public static KeyCode[] keys = new KeyCode[] { KeyCode.Return, KeyCode.Escape, KeyCode.Tab, KeyCode.M, KeyCode.B, KeyCode.T, KeyCode.L, KeyCode.N };
+    public static KeyCode[] keys = new KeyCode[] { KeyCode.Return, KeyCode.Escape, KeyCode.Tab, KeyCode.M, KeyCode.B, KeyCode.T, KeyCode.L, KeyCode.N, KeyCode.J };
 
     public const int OPEN_CHAT = 0;
     public const int CLOSE_CHAT = 1;
@@ -20,6 +20,7 @@ public static class Controls
     public const int GRAFFITI = 5;
     public const int TOGGLE_HEADLAMP = 6;
     public const int EMOTES = 7;
+    public const int SHARE_AMMO = 8;
 
     internal static bool IsTextInputSelected
     {
@@ -51,7 +52,7 @@ internal static class ControlsGoCreator
 
         for (int i = 0; i < Controls.newControls.Length; i++)
         {
-            if (i is Controls.GRAFFITI or Controls.TOGGLE_HEADLAMP or Controls.EMOTES) continue;
+            if (i is Controls.GRAFFITI or Controls.TOGGLE_HEADLAMP or Controls.EMOTES or Controls.SHARE_AMMO) continue;
             Transform newField = UnityEngine.Object.Instantiate(fieldBase).transform;
             Vector3 newOffset = new Vector3(0, -43 + -43 * i);
             newField.SetParent(fieldOrigianl.transform);

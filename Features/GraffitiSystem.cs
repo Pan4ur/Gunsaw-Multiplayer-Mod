@@ -188,7 +188,7 @@ internal sealed class GraffitiSystem : MonoBehaviour
         if (pickerOpen || placing)
             scrollCaptureFrame = Time.frameCount;
 
-        if (Input.GetKeyDown(Controls.keys[Controls.GRAFFITI]))
+        if (!AmmoShareMenu.CapturesInput && Input.GetKeyDown(Controls.keys[Controls.GRAFFITI]))
         {
             holdingT = true;
             pressStarted = Time.unscaledTime;

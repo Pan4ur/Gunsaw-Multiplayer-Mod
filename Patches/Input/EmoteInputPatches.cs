@@ -7,17 +7,17 @@ internal static class EmoteInputPatches
 {
     private static void SetAimRotation(BodyScript value, float rotation)
     {
-        if (!PlayerEmotes.HoldsAim(value)) value.armRotation = rotation;
+        if (!PlayerEmotes.HoldsAim(value) && !AmmoShareMenu.HoldsAim(value)) value.armRotation = rotation;
     }
 
     private static void SetLookPosition(BodyScript value, Vector2 position)
     {
-        if (!PlayerEmotes.HoldsAim(value)) value.targetLookPos = position;
+        if (!PlayerEmotes.HoldsAim(value) && !AmmoShareMenu.HoldsAim(value)) value.targetLookPos = position;
     }
 
     private static void SetFacing(BodyScript value, bool force)
     {
-        if (!PlayerEmotes.HoldsAim(value)) value.SwitchDir(force);
+        if (!PlayerEmotes.HoldsAim(value) && !AmmoShareMenu.HoldsAim(value)) value.SwitchDir(force);
     }
 
     [HarmonyPatch(typeof(PlayerScript), nameof(PlayerScript.Update)), HarmonyTranspiler]
@@ -30,7 +30,7 @@ internal static class EmoteInputPatches
         var setAimRotation = AccessTools.Method(typeof(EmoteInputPatches), nameof(SetAimRotation));
         var setLookPosition = AccessTools.Method(typeof(EmoteInputPatches), nameof(SetLookPosition));
         var setFacing = AccessTools.Method(typeof(EmoteInputPatches), nameof(SetFacing));
-        var aimMousePosition = AccessTools.Method(typeof(PlayerEmotes), nameof(PlayerEmotes.AimMousePosition));
+        var aimMousePosition = AccessTools.Method(typeof(AmmoShareMenu), nameof(AmmoShareMenu.AimMousePosition));
         foreach (var instruction in instructions)
         {
             var replacement = instruction.StoresField(rotation) ? setAimRotation :
@@ -55,23 +55,23 @@ internal static class EmoteInputPatches
     private static IEnumerable<CodeInstruction> FreezeCameraAim(IEnumerable<CodeInstruction> instructions) => FreezeMenuAim(instructions);
 
     [HarmonyPatch(typeof(PlayerScript), nameof(PlayerScript.Update)), HarmonyPrefix]
-    private static void BeforePlayerUpdate(PlayerScript __instance, out (bool ScrollSwap, bool RestoreFire) __state)
+    private static void BeforePlayerUpdate(PlayerScript __instance, out (bool ScrollSwap, KeyCode? RestoreFire) __state)
     {
-        __state = (__instance.scrollSwap, false);
-        if (PlayerEmotes.CapturesMenuInput)
+        __state = (__instance.scrollSwap, null);
+        if (PlayerEmotes.CapturesMenuInput || AmmoShareMenu.CapturesInput)
             __instance.scrollSwap = false;
-        if ((PlayerEmotes.CapturesHelpClick || MultiplayerHud.CapturesHeadlessVoteClick) && __instance.keys != null &&
-            __instance.keys.TryGetValue("Fire", out var fire) && fire == KeyCode.Mouse0)
+        if ((PlayerEmotes.CapturesHelpClick || MultiplayerHud.CapturesHeadlessVoteClick || AmmoShareMenu.CapturesInput) && __instance.keys != null &&
+            __instance.keys.TryGetValue("Fire", out var fire) && (AmmoShareMenu.CapturesInput || fire == KeyCode.Mouse0))
         {
             __instance.keys["Fire"] = KeyCode.None;
-            __state.RestoreFire = true;
+            __state.RestoreFire = fire;
         }
     }
 
     [HarmonyPatch(typeof(PlayerScript), nameof(PlayerScript.Update)), HarmonyFinalizer]
-    private static void AfterPlayerUpdate(PlayerScript __instance, (bool ScrollSwap, bool RestoreFire) __state)
+    private static void AfterPlayerUpdate(PlayerScript __instance, (bool ScrollSwap, KeyCode? RestoreFire) __state)
     {
         __instance.scrollSwap = __state.ScrollSwap;
-        if (__state.RestoreFire) __instance.keys["Fire"] = KeyCode.Mouse0;
+        if (__state.RestoreFire is KeyCode fire) __instance.keys["Fire"] = fire;
     }
 }

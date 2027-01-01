@@ -89,6 +89,7 @@ internal static class PacketCodec
         PacketType.AdvancedPresentation => AdvancedPresentationPacket.MaxLength,
         PacketType.WorldInfoScreenText => WorldInfoScreenTextPacket.MaxLength,
         PacketType.TeamScores => 1024 * 1024,
+        PacketType.AmmoShare => AmmoSharePacket.Length,
         PacketType.Reliable => MaxPayloadLength + ReliablePacket.HeaderSize,
         _ => MaxPayloadLength
     };

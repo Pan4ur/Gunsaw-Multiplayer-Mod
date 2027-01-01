@@ -10,7 +10,7 @@ internal static class GraffitiControlBinderPatch
     {
         if (__instance.texts.ContainsKey(Controls.newControls[Controls.GRAFFITI]) ||
             !__instance.texts.TryGetValue("Unarmed", out var unarmedField)) return;
-        var bindings = new[] { Controls.GRAFFITI, Controls.EMOTES, Controls.TOGGLE_HEADLAMP };
+        var bindings = new[] { Controls.GRAFFITI, Controls.EMOTES, Controls.TOGGLE_HEADLAMP, Controls.SHARE_AMMO };
         var fieldTemplate = unarmedField.gameObject;
         for (var row = 0; row < bindings.Length; row++)
         {
@@ -72,6 +72,6 @@ internal sealed class ResetButtonOffset : MonoBehaviour
             basePosition = rect.anchoredPosition;
             positioned = true;
         }
-        rect.anchoredPosition = basePosition + Vector2.down * 143f;
+        rect.anchoredPosition = basePosition + Vector2.down * 186f;
     }
 }

@@ -76,5 +76,6 @@ internal enum PacketType : byte
     AutoRespawn = 0x4D,
     ControlledDeath = 0x4E,
     WorldInfoScreenText = 0x4F,
-    TeamScores = 0x50
+    TeamScores = 0x50,
+    AmmoShare = 0x51
 }

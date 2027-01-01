@@ -167,7 +167,7 @@ internal sealed class PlayerEmotes : MonoBehaviour
                                         (MultiplayerHud.Instance != null && MultiplayerHud.Instance.ChatOpen) ||
                                         Controls.IsTextInputSelected || PaperNoteMenu.BlocksInput || GraffitiSystem.IsPickerOpen ||
                                         GraffitiSystem.IsPlacementPreview || LocalPlayerReplication.IsSpectating || PropHuntSystem.BlocksInput ||
-                                        LogicTickService.HudCapturesInput;
+                                        LogicTickService.HudCapturesInput || AmmoShareMenu.CapturesInput;
 
     private bool ActionPressed()
     {

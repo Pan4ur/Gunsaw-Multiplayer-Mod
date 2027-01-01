@@ -471,6 +471,22 @@ internal static partial class MultiplayerSession
                 }
                 catch (System.Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
             }
+            else if (decodedPacket.Type == PacketType.AmmoShare)
+            {
+                try
+                {
+                    var reader = new PacketReader(decodedPacket.Payload);
+                    var share = AmmoSharePacket.Read(ref reader);
+                    var peer = GetPeer(senderId);
+                    var localSession = LocalSessionSequence;
+                    GunsawMultiplayerPlugin.Instance?.RunOnMainThread(() =>
+                    {
+                        if (localSession == LocalSessionSequence && peer != null && ReferenceEquals(peer, GetPeer(senderId)))
+                            AmmoShareMenu.Receive(senderId, peer, share);
+                    });
+                }
+                catch (Exception exception) { LogPacketDrop(decodedPacket.Type, senderId, decodedPacket.Payload.Count, exception); }
+            }
             else if (decodedPacket.Type == PacketType.TeamScores)
             {
                 try
