@@ -821,15 +821,18 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
     internal static void SuppressSpectatorDeathEffects(PlayerScript player)
     {
         if (!MultiplayerSession.IsInLobby || player == null || player.bodyScript == null || player.bodyScript.isAlive) return;
-        if (player.deathText != null) player.deathText.SetActive(false);
+        player.deathText.Let(it => it.SetActive(false));
         if (player.swapText != null && player.swapText.transform.parent != null)
             player.swapText.transform.parent.gameObject.SetActive(false);
         if (Instance == null || !Instance.spectating || Instance.CanRespawn) return;
-        if (player.deathNoise != null) player.deathNoise.color = Color.clear;
-        if (player.crosshair != null) player.crosshair.gameObject.SetActive(false);
-        if (player.crossDot != null) player.crossDot.gameObject.SetActive(false);
-        if (player.crossLine != null) player.crossLine.gameObject.SetActive(false);
-        if (player.underwaterSource != null) player.underwaterSource.volume = 0f;
+        var target = SpectatorTargetBody();
+        UpdateSpectatorHealthHud(player, target != null && target.isAlive ? target : player.bodyScript);
+        player.deathNoise.Let(it => it.color = Color.clear);
+        player.crosshair.Let(it => it.gameObject.SetActive(false));
+        player.crossDot.Let(it => it.gameObject.SetActive(false));
+        player.crossLine.Let(it => it.gameObject.SetActive(false));
+        player.lungRect.Let(it => it.anchoredPosition = new Vector2(-300f, it.anchoredPosition.y));
+        player.underwaterSource.Let(it => it.volume = 0f);
         player.maxFreq = 22000f;
         player.cutoffFreq = 22000f;
         if (ResourceManager.main != null && ResourceManager.main.mixer != null)
@@ -837,20 +840,52 @@ internal sealed partial class LocalPlayerReplication : NetworkAvatarReplication
         var screen = ScreenFXManager.main;
         if (screen == null) return;
         screen.targetVign = 0f;
-        if (screen.vign != null) screen.vign.intensity.value = 0f;
+        screen.vign.Let(it => it.intensity.value = 0f);
         screen.saturation = 0f;
         screen.targetBlur = 4f;
         screen.doFogBlur = true;
     }
 
+    private static void UpdateSpectatorHealthHud(PlayerScript player, BodyScript body)
+    {
+        if (body == null || body.maxHealth <= 0f || float.IsNaN(body.maxHealth) || float.IsInfinity(body.maxHealth))
+            return;
+
+        var health = Mathf.Clamp01(body.health / body.maxHealth);
+        var stamina = Mathf.Clamp01(body.stamina / body.maxHealth);
+        var color = player.healthGradient.Evaluate(health);
+
+        player.healthText.Let(it =>
+        {
+            it.text = health > 0f ? Mathf.Round(health * 100f) + "%" : "--";
+            it.color = color;
+        });
+
+        player.staminaText.Let(it =>
+        {
+            it.text = stamina > 0f ? Mathf.Round(stamina * 100f) + "%" : "K/O";
+            it.color = new Color(color.r, color.g, color.b, 0.5f);
+        });
+
+        player.heartBeatImg.Let(it => it.color = color);
+        player.heartBeatBackground.Let(it => it.sprite = body.isAlive ? player.normalHeartBeatSprite : player.flatLine);
+
+        player.statusText.Let(it =>
+        {
+            it.color = color;
+            it.text = !body.isAlive ? "DECEASED" : body.stamina < 0f ? "KNOCKED OUT" : body.health < body.dyingStateTreshold ? "DOWNED" : "";
+        });
+    }
+
     private static void RestoreSpectatorVisuals(PlayerScript player)
     {
         var screen = ScreenFXManager.main;
-        if (screen != null) screen.targetVign = 0.45f;
+        screen.Let(it => it.targetVign = 0.45f);
         if (player == null) return;
-        if (player.crosshair != null) player.crosshair.gameObject.SetActive(true);
-        if (player.crossDot != null) player.crossDot.gameObject.SetActive(true);
-        if (player.crossLine != null) player.crossLine.gameObject.SetActive(true);
+        UpdateSpectatorHealthHud(player, player.bodyScript);
+        player.crosshair.Let(it => it.gameObject.SetActive(true));
+        player.crossDot.Let(it => it.gameObject.SetActive(true));
+        player.crossLine.Let(it => it.gameObject.SetActive(true));
     }
 
     internal static bool RespawnFromMap(BodyScript body, Vector2? position)
